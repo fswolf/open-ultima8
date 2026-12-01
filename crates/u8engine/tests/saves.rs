@@ -71,7 +71,8 @@ fn the_opening_scene_points_the_camera() {
     let dir = PathBuf::from(std::env::var("U8_DATA").unwrap_or_default());
     let Ok(mut g) = Game::open(&dir, Some(0), None) else { return };
     let still = Input::default();
-    let devon = |g: &Game| g.world.get(2).map(|it| (it.x, it.y, it.z + u8engine::camera::EYE));
+    use u8engine::camera::{BACK, EYE};
+    let devon = |g: &Game| g.world.get(2).map(|it| (it.x - BACK, it.y - BACK, it.z + EYE));
     let mut on_devon = false;
     for _ in 0..200 {
         g.update(1.0 / 30.0, &still);
@@ -84,8 +85,24 @@ fn the_opening_scene_points_the_camera() {
         answer(&mut g);
     }
     let av = g.world.get(AVATAR).unwrap();
-    assert_eq!(g.camera(), Some((av.x, av.y, av.z + u8engine::camera::EYE)), "back on the Avatar");
+    assert_eq!(g.camera(), Some((av.x - BACK, av.y - BACK, av.z + EYE)), "back on the Avatar");
     assert!(!g.in_stasis(), "the player has control again");
+}
+
+/// The camera points where the original's does (CAMERA.C Camera::position): 8 back on x and y
+/// from the Avatar, 20 up. In the jail (map 40) DOS's 320 by 200 view then has its corner at
+/// (-447, 946), measured from DOS's own screen (claude/journal-rail.md).
+#[test]
+#[ignore]
+fn the_camera_points_where_the_originals_does() {
+    let Some(mut g) = saved(2) else { return };
+    g.put_avatar(40, (3700, 4850, 0));
+    g.update(1.0 / 30.0, &Input::default());
+    let (x, y, z) = g.camera().unwrap();
+    assert_eq!((x, y, z), (3692, 4842, 20));
+    // (Projected as the painter does: each term rounded on its own.)
+    let (sx, sy) = (x / 4 - y / 4, x / 8 + y / 8 - z);
+    assert_eq!((sx - 160, sy - 100), (-447, 946));
 }
 
 #[test]

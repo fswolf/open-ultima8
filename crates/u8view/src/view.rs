@@ -13,10 +13,6 @@ pub(crate) const MOST_SEEN: (f32, f32) = (1920.0, 1200.0);
 /// How quickly the zoom eases to where it's going (per second).
 pub(crate) const ZOOM_EASE: f32 = 14.0;
 
-/// The original shows the world 2 pixels lower than centring on the camera's point would (the
-/// Avatar's tunic at rows 82–95 of 200 in DOS, 80–93 centred).
-pub(crate) const VIEW_DROP: f32 = 2.0;
-
 /// The interface size to start at when none is saved: on a small screen the game fills (a
 /// handheld's: the Deck 1280×800, the Ally 1920×1080), a size that reads and taps well there;
 /// elsewhere 2 to a point (`dpi` pixels each: a Mac's Retina screen 2, Windows at 150% 1.5).
@@ -250,11 +246,11 @@ impl App {
             let s = self.world_ss() as i32;
             // (Only while the view is on the Avatar itself: not where it was left when the
             // Avatar's gone to the map's corner, drowned.)
-            let on = self.game.world.get(AVATAR).is_some_and(|a| (a.x, a.y) == (x, y));
+            let on = self.game.view_on_avatar();
             // (Following him as he's drawn: going on to where he is.)
             let (lx, ly, lz) = if on { self.game.world.lag(AVATAR) } else { (0, 0, 0) };
             let (x, y, z) = (x + lx, y + ly, z + lz);
-            let smooth = self.view.smooth && self.game.camera_on_avatar() && on;
+            let smooth = self.view.smooth && on;
             let footing = self.game.world.floor_under(AVATAR).map(|f| f + u8engine::camera::EYE);
             let eye = eye_height(z, footing, self.view.eye, dt, smooth);
             self.view.eye = Some(eye);
@@ -305,7 +301,7 @@ impl App {
         let (w, h) = self.window_size();
         let (w, h) = (w / self.view.zoom, h / self.view.zoom);
         let (qx, qy) = self.shake;
-        ((self.view.cam.0 - w / 2.0 + qx as f32, self.view.cam.1 - h / 2.0 - VIEW_DROP + qy as f32), (w, h))
+        ((self.view.cam.0 - w / 2.0 + qx as f32, self.view.cam.1 - h / 2.0 + qy as f32), (w, h))
     }
 
     /// The world's frame: top-left (whole game pixels) and size, a little bigger than what shows
@@ -376,7 +372,7 @@ impl App {
             let (mx, my) = (self.mouse.0 as f32, self.mouse.1 as f32);
             let ((ox, oy), _) = self.world_view();
             let (px, py) = (ox + mx / from, oy + my / from);
-            self.view.cam = (px - mx / z + w / z / 2.0, py - my / z + h / z / 2.0 + VIEW_DROP);
+            self.view.cam = (px - mx / z + w / z / 2.0, py - my / z + h / z / 2.0);
         }
         self.view.zoom = z;
         self.dirty = true;

@@ -5,7 +5,7 @@
 //! change) is detected by its serial and indexed from scratch.
 use crate::{overlap, project, Canvas, SpriteCache};
 use std::collections::HashMap;
-use u8data::{map::Item, GameData};
+use u8data::{map::Item, typeflag::flag, GameData};
 use u8engine::world::{item_flag::FLIPPED, Entry, ObjId, Overlay, World};
 
 /// Screen-space culling cell and sort-neighbourhood cell (game pixels).
@@ -84,6 +84,9 @@ struct Sorted {
     sy_top: i32,
     sx_bot: i32,
     sy_bot: i32,
+    /// The original's box (DLASM.ASM DL_ItemNode::compare): x and y in quarters, z as it is;
+    /// the sizes likewise (x and y swapped when mirrored; a z size of 0 counts 1 unless FIXED).
+    q: [i32; 6],
     flat: bool,
     big_square: bool,
     over: bool,
@@ -99,10 +102,14 @@ struct Sorted {
 }
 
 impl Sorted {
-    fn of(e: &Entry) -> Self {
+    fn of(gd: &GameData, e: &Entry) -> Self {
         let (x, y, z) = (e.it.x, e.it.y, e.it.z);
         let (x_left, y_far, z_top) = (e.x0, e.y0, e.z1);
         let t = &e.traits;
+        let zd = match z_top - z {
+            0 if !gd.typeflags.get(e.it.shape).has(flag::FIXED) => 1,
+            d => d,
+        };
         // (Each term divided on its own, as ScummVM does: its rounding is part of the result.)
         Sorted {
             x,
@@ -117,6 +124,7 @@ impl Sorted {
             sy_top: x_left / 8 + y_far / 8 - z_top,
             sx_bot: x / 4 - y / 4,
             sy_bot: x / 8 + y / 8 - z,
+            q: [x >> 2, y >> 2, z, (x - x_left) / 4, (y - y_far) / 4, zd],
             flat: z_top == z,
             big_square: x - x_left == y - y_far && x - x_left >= 128,
             over: t.over,
@@ -144,6 +152,52 @@ impl Sorted {
             || bot.0 - bot.1 * 2 >= 0
             || -bot.0 - bot.1 * 2 >= 0;
         !clear
+    }
+}
+
+/// The original's order for two things (DLASM.ASM DL_ItemNode::compare): Some(true) if `a` goes
+/// over `b`, Some(false) under, None if it gives none. Apart unless the boxes' outlines overlap
+/// along x - z, y - z and x - y (touching is apart); then clearly apart in x, in y, in z; then
+/// the kind marked to go over; then the larger depth (x - xd) + (y - yd) + 2z.
+fn original(a: &Sorted, b: &Sorted) -> Option<bool> {
+    let ([ax, ay, az, axd, ayd, azd], [bx, by, bz, bxd, byd, bzd]) = (a.q, b.q);
+    // (Each outline from its far end to its near end, along x - z, y - z, and x - y.)
+    let apart = |(a0, a1): (i32, i32), (b0, b1): (i32, i32)| a0 >= b1 || a1 <= b0;
+    if apart((ax - az - axd - azd, ax - az), (bx - bz - bxd - bzd, bx - bz))
+        || apart((ay - az - ayd - azd, ay - az), (by - bz - byd - bzd, by - bz))
+        || apart((ax - axd - ay, ax - ay + ayd), (bx - bxd - by, bx - by + byd))
+    {
+        return None;
+    }
+    for (p, pd, o, od) in [(ax, axd, bx, bxd), (ay, ayd, by, byd)] {
+        if p - pd >= o {
+            return Some(true);
+        }
+        if p <= o - od {
+            return Some(false);
+        }
+    }
+    if az >= bz + bzd && az + azd > bz {
+        return Some(true);
+    }
+    if az + azd <= bz && az < bz + bzd {
+        return Some(false);
+    }
+    if a.over != b.over {
+        return Some(a.over);
+    }
+    let (da, db) = (ax - axd + ay - ayd + 2 * az, bx - bxd + by - byd + 2 * bz);
+    (da != db).then_some(da > db)
+}
+
+/// Is `a` drawn before `b`? The original's order when it gives one both ways round (one over,
+/// the other under); else (apart, or each over the other) ours: the outlines must overlap and
+/// [`below`] decides.
+fn before(a: &Sorted, b: &Sorted) -> bool {
+    match (original(a, b), original(b, a)) {
+        (Some(false), Some(true)) => true,
+        (Some(true), Some(false)) => false,
+        _ => b.overlaps(a) && below(a, b),
     }
 }
 
@@ -249,9 +303,9 @@ fn below(a: &Sorted, b: &Sorted) -> bool {
         return !a.trans;
     }
     // A kind marked to go over (byte 5 bit 0x40: rugs, pentagrams, curtains) goes over one that
-    // isn't (DLASM.ASM DL_ItemNode::compare). Here, after ScummVM's z and flat rules rather than
-    // straight after the boxes' tests as there: the original compares only pairs its display
-    // graph doesn't already order, so fire under a roof stays under it (map 12, DOS checked).
+    // isn't. (The original's compare, asked first in `before`, has this straight after its box
+    // tests; here it only settles pairs that compare leaves open. Fire under a roof stays under
+    // it because from outside the original doesn't draw it at all: see `Hidden`.)
     if a.over != b.over {
         return b.over;
     }
@@ -306,6 +360,79 @@ fn overlay_rect(gd: &GameData, it: &Item, o: Overlay) -> Option<[i32; 4]> {
     Some([sx + o.dx + f.left(o.flip), sy + o.dy - f.yoff, f.width as i32, f.height as i32])
 }
 
+/// What the roof hides (OCCLUDE.C Zbuffer): ground in 32-unit cells as seen along the view
+/// (a point (x, y, z) in cell ((x - 4z) >> 5, (y - 4z) >> 5)), each holding the base height of
+/// the highest fixed, occluding thing drawn over it whole. Something all of whose cells hold a
+/// height above its own base isn't drawn: under a roof, seen from outside.
+#[derive(Default)]
+struct Hidden {
+    /// What it was made for: the world, the cut and whether roofs show.
+    made: Option<(u64, Option<i32>, bool)>,
+    cells: HashMap<(i32, i32), i32>,
+    /// Each thing's answer, by index (0 not known yet, 1 shown, 2 hidden), till it moves.
+    known: Vec<u8>,
+}
+
+/// The type's own size (x and y not turned for a mirrored thing; a z size of 0 counts 1 unless
+/// FIXED), and whether it's FIXED.
+fn own_size(gd: &GameData, shape: u32) -> ((i32, i32, i32), bool) {
+    let si = gd.typeflags.get(shape);
+    let (fixed, (x, y, z)) = (si.has(flag::FIXED), si.dims());
+    ((x, y, if z == 0 && !fixed { 1 } else { z }), fixed)
+}
+
+/// Drawn under the cut (and with roofs on or off)? As `in_view` decides it.
+fn under_cut(e: &Entry, o: DrawOpts) -> bool {
+    !(e.traits.roof && !o.roofs) && !(o.max_z.is_some_and(|z| e.it.z > z) && !e.traits.draw)
+}
+
+impl Hidden {
+    /// Zbuffer::make: every fixed, occluding thing on the map drawn under the cut marks the
+    /// cells wholly under it with its base height.
+    fn make(&mut self, gd: &GameData, world: &World, o: DrawOpts) {
+        self.made = Some((world.serial(), o.max_z, o.roofs));
+        self.cells.clear();
+        self.known = vec![0; world.entries().len()];
+        for e in world.entries() {
+            if !e.present() || e.parent.is_some() || !e.traits.occl || !under_cut(e, o) {
+                continue;
+            }
+            let ((xd, yd, zd), fixed) = own_size(gd, e.it.shape);
+            if !fixed {
+                continue;
+            }
+            let (x1, y1) = (e.it.x - 4 * e.it.z - 4 * zd, e.it.y - 4 * e.it.z - 4 * zd);
+            for cx in ((x1 - xd) >> 5) + 1..=((x1 + 1) >> 5) - 1 {
+                for cy in ((y1 - yd) >> 5) + 1..=((y1 + 1) >> 5) - 1 {
+                    let h = self.cells.entry((cx, cy)).or_insert(0);
+                    *h = (*h).max(e.it.z);
+                }
+            }
+        }
+    }
+
+    /// Is entry `i` hidden (remembered till it moves)?
+    fn hides(&mut self, gd: &GameData, world: &World, i: usize) -> bool {
+        if i >= self.known.len() {
+            self.known.resize(i + 1, 0);
+        }
+        if self.known[i] == 0 {
+            self.known[i] = 1 + self.under_cover(gd, &world.entry(i).it) as u8;
+        }
+        self.known[i] == 2
+    }
+
+    /// Zbuffer::isHidden: every cell under `it` (at least one) holds a height above its base.
+    fn under_cover(&self, gd: &GameData, it: &Item) -> bool {
+        let ((xd, yd, zd), _) = own_size(gd, it.shape);
+        let (x, y) = (it.x - 4 * it.z, it.y - 4 * it.z);
+        let (xs, ys) = ((x - 4 * zd - xd + 1) >> 5..=x >> 5, (y - 4 * zd - yd + 1) >> 5..=y >> 5);
+        !xs.is_empty()
+            && !ys.is_empty()
+            && xs.clone().all(|cx| ys.clone().all(|cy| self.cells.get(&(cx, cy)).is_some_and(|&h| h > it.z)))
+    }
+}
+
 /// [`project`] in 1/`s` game pixels (the same at `s` 1; finer, the rounding goes).
 pub fn project_fine(x: i32, y: i32, z: i32, s: i32) -> (i32, i32) {
     (x * s / 4 - y * s / 4, x * s / 8 + y * s / 8 - z * s)
@@ -316,6 +443,7 @@ pub struct Painter {
     rects: Vec<[i32; 4]>,
     grid: HashMap<(i32, i32), Vec<usize>>,
     bounds: [i32; 4],
+    hidden: Hidden,
 }
 
 impl Default for Painter {
@@ -326,7 +454,7 @@ impl Default for Painter {
 
 impl Painter {
     pub fn new() -> Self {
-        Self { serial: 0, rects: vec![], grid: HashMap::new(), bounds: [0; 4] }
+        Self { serial: 0, rects: vec![], grid: HashMap::new(), bounds: [0; 4], hidden: Hidden::default() }
     }
 
     /// Screen extent of the map when it was indexed ([x0, y0, x1, y1], hidden items excluded).
@@ -374,6 +502,12 @@ impl Painter {
         }
         let mut visible = false;
         for idx in world.take_dirty() {
+            if world.entry(idx).traits.occl {
+                self.hidden.made = None; // (a fixed occluder may have come, gone or moved)
+            }
+            if let Some(k) = self.hidden.known.get_mut(idx) {
+                *k = 0;
+            }
             let new = place(gd, world, idx);
             if idx >= self.rects.len() {
                 self.rects.resize(idx + 1, NO_RECT);
@@ -394,8 +528,12 @@ impl Painter {
         world.index(id).and_then(|i| self.rects.get(i)).copied().filter(|r| *r != NO_RECT)
     }
 
-    /// Indices of shown items whose rect touches `view`, in a stable order.
-    fn in_view(&self, world: &World, view: [i32; 4], o: DrawOpts) -> Vec<usize> {
+    /// Indices of shown items whose rect touches `view`, in a stable order. Out of the game's
+    /// editor view, what the roof hides isn't among them (CAMERA.C add_items_to_list).
+    fn in_view(&mut self, gd: &GameData, world: &World, view: [i32; 4], o: DrawOpts) -> Vec<usize> {
+        if !o.editor && self.hidden.made != Some((world.serial(), o.max_z, o.roofs)) {
+            self.hidden.make(gd, world, o);
+        }
         let mut seen = vec![false; self.rects.len()];
         let mut v: Vec<usize> = cells(view, CELL)
             .flat_map(|c| self.grid.get(&c).into_iter().flatten().copied())
@@ -405,10 +543,12 @@ impl Painter {
                 // Editor view also shows eggs, markers and invisible items.
                 (if o.editor { e.present() } else { e.shown() || unseen(world, i) })
                     && overlap(&self.rects[i], &view)
-                    && !(e.traits.roof && !o.roofs)
-                    && !(o.max_z.is_some_and(|z| e.it.z > z) && !e.traits.draw)
+                    && under_cut(e, o)
             })
             .collect();
+        if !o.editor {
+            v.retain(|&i| !self.hidden.hides(gd, world, i));
+        }
         // (ScummVM's list order: lower first, flats before the rest at a height.)
         v.sort_unstable_by_key(|&i| {
             let e = world.entry(i);
@@ -418,12 +558,12 @@ impl Painter {
     }
 
     /// Painter's order for a set of items (DFS: everything below an item is painted first).
-    fn sort(&self, world: &World, vis: &[usize]) -> Vec<usize> {
+    fn sort(&self, gd: &GameData, world: &World, vis: &[usize]) -> Vec<usize> {
         let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
         for (k, &i) in vis.iter().enumerate() {
             cells(self.rects[i], SORT_CELL).for_each(|c| grid.entry(c).or_default().push(k));
         }
-        let boxes: Vec<Sorted> = vis.iter().map(|&i| Sorted::of(world.entry(i))).collect();
+        let boxes: Vec<Sorted> = vis.iter().map(|&i| Sorted::of(gd, world.entry(i))).collect();
         let mut state = vec![0u8; vis.len()];
         let mut order = Vec::with_capacity(vis.len());
         for root in 0..vis.len() {
@@ -442,13 +582,7 @@ impl Painter {
                 let (me, mr) = (&boxes[k], &self.rects[vis[k]]);
                 let mut deps: Vec<usize> = cells(*mr, SORT_CELL)
                     .flat_map(|c| grid.get(&c).into_iter().flatten().copied())
-                    .filter(|&j| {
-                        j != k
-                            && state[j] == 0
-                            && overlap(mr, &self.rects[vis[j]])
-                            && me.overlaps(&boxes[j])
-                            && below(&boxes[j], me)
-                    })
+                    .filter(|&j| j != k && state[j] == 0 && overlap(mr, &self.rects[vis[j]]) && before(&boxes[j], me))
                     .collect();
                 deps.sort_unstable();
                 deps.dedup();
@@ -474,7 +608,8 @@ impl Painter {
         self.sync(gd, world, view);
         cache.begin_frame();
         canvas.fill([0, 0, 0, 255]);
-        for i in self.sort(world, &self.in_view(world, view, opts)) {
+        let vis = self.in_view(gd, world, view, opts);
+        for i in self.sort(gd, world, &vis) {
             let e = world.entry(i);
             let it = &e.it;
             let Some(sp) = cache.get(gd, it.shape, it.frame, it.flags & FLIPPED != 0) else { continue };
@@ -506,7 +641,14 @@ impl Painter {
     /// sort).
     pub fn order(&mut self, gd: &GameData, world: &mut World, view: [i32; 4], opts: DrawOpts) -> Vec<ObjId> {
         self.sync(gd, world, view);
-        self.sort(world, &self.in_view(world, view, opts)).into_iter().map(|i| world.id(i)).collect()
+        let vis = self.in_view(gd, world, view, opts);
+        self.sort(gd, world, &vis).into_iter().map(|i| world.id(i)).collect()
+    }
+
+    /// Must `a` be drawn before `b` (they overlap and the rules put `b` over)? For tests and tools.
+    pub fn draws_before(gd: &GameData, world: &World, a: ObjId, b: ObjId) -> bool {
+        let (Some(i), Some(j)) = (world.index(a), world.index(b)) else { return false };
+        before(&Sorted::of(gd, world.entry(i)), &Sorted::of(gd, world.entry(j)))
     }
 
     /// Items under screen point (sx, sy), topmost first. `exact`: only where the sprite is opaque.
@@ -521,7 +663,8 @@ impl Painter {
     ) -> Vec<ObjId> {
         let view = [sx, sy, 1, 1];
         self.sync(gd, world, view);
-        self.sort(world, &self.in_view(world, view, opts))
+        let vis = self.in_view(gd, world, view, opts);
+        self.sort(gd, world, &vis)
             .into_iter()
             .rev()
             .filter(|&i| !exact || hit(gd, &world.entry(i).it, sx, sy))

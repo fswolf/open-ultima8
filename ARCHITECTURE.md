@@ -236,10 +236,13 @@ scenery), `people.rs`, `items.rs`, `combat.rs`, `attacks.rs` (how people answer 
 - `sprite::SpriteCache`: frame → RGBA at a scale (seamless per-sprite upscaling, mirroring),
   with a memory budget (`begin_frame` evicts unused sprites when over).
 - `painter::Painter`: screen-space index over a `World`, kept in sync incrementally
-  (`sync` also reports whether anything visible changed), the per-frame depth sort (port of
-  ScummVM's `SortItem::below`, except that two things flat in y on the same plane go nearer-last
-  as in DOS), `draw` into a `Canvas` (the Avatar flagged unseen as a recolouring of what's
-  behind him, `Canvas::recolour` with XFORMPAL's first table), and `pick` items under a point.
+  (`sync` also reports whether anything visible changed), the per-frame depth sort (the
+  original's compare first, DLASM.ASM `DL_ItemNode::compare` in `original()`; the pairs it
+  leaves open by ScummVM's `SortItem::below`, except that two things flat in y on the same
+  plane go nearer-last as in DOS), what the roof hides left out (`Hidden`, OCCLUDE.C's buffer,
+  remade when the cut, the roofs setting or a fixed occluder changes), `draw` into a `Canvas`
+  (the Avatar flagged unseen as a recolouring of what's behind him, `Canvas::recolour` with
+  XFORMPAL's first table), and `pick` items under a point.
 - `text`: outlined text and shaded panels.
 
 ## Apps

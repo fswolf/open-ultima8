@@ -37,12 +37,12 @@ pub fn touch_aim(dx: i32, dy: i32, (vw, vh): (u32, u32)) -> (usize, Reach) {
 }
 
 /// The pointer at (x, y) game pixels in a w×h view, as the original reads it (U8POINT.C
-/// getFrame, calcErection): from a fixed point, the view's middle 14 down (where he stands:
-/// (160, 114) at 320×200); the way by the slope dy·8/dx in whole numbers: up or down from 12
-/// either way, left or right within 2, slanted between; careful steps within 30 across and 25
-/// up or down of the point, a run in the view's edge band (10 of 320 at each side, 10 of 200
-/// at top and bottom; the same share of a bigger view), a walk between. Returns (screen
-/// sector 0–7, clockwise from up, reach).
+/// getFrame, calcErection): from a fixed point, the view's middle 14 down ((160, 114) at
+/// 320×200: a point on the screen, not his feet, which are 8 below it, as in DOS); the way by
+/// the slope dy·8/dx in whole numbers: up or down from 12 either way, left or right within 2,
+/// slanted between; careful steps within 30 across and 25 up or down of the point, a run in
+/// the view's edge band (10 of 320 at each side, 10 of 200 at top and bottom; the same share
+/// of a bigger view), a walk between. Returns (screen sector 0–7, clockwise from up, reach).
 pub fn aim((x, y): (i32, i32), (w, h): (i32, i32)) -> (usize, Reach) {
     let (dx, dy) = (x - w / 2, y - (h / 2 + 14));
     let sector = match if dx == 0 { 12 } else { dy * 8 / dx } {

@@ -8,6 +8,10 @@ use crate::world::{ObjId, World, AVATAR};
 pub const SCROLL_TICKS: u32 = 25;
 /// How far above an item's base the camera aims (scripts add the same to the Avatar's z).
 pub const EYE: i32 = 20;
+/// How far back on x and y from what it follows the camera aims (CAMERA.C Camera::position: half
+/// the Avatar's footpad, taken in display units and applied to world units, whatever it
+/// follows): the view sits 2 pixels lower than centring on the thing itself.
+pub const BACK: i32 = 8;
 
 #[derive(Clone, Debug)]
 struct Glide {
@@ -39,10 +43,16 @@ impl Camera {
             // 0,0,0) leaves the view where it last was, as the DOS game's.
             (Some(id), None) => match world.get(id) {
                 Some(it) if (it.x, it.y, it.z) == (0, 0, 0) => Some(self.at),
-                it => it.map(|it| (it.x, it.y, it.z + EYE)),
+                it => it.map(|it| (it.x - BACK, it.y - BACK, it.z + EYE)),
             },
             _ => Some(self.at),
         }
+    }
+
+    /// Is the view on `id` itself (following it, not gliding, and not left where it was when
+    /// `id` went to the map's origin)?
+    pub fn on(&self, world: &World, id: ObjId) -> bool {
+        self.following() == Some(id) && world.get(id).is_some_and(|it| (it.x, it.y, it.z) != (0, 0, 0))
     }
 
     /// What it follows, if it isn't gliding or holding still.

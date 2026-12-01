@@ -527,6 +527,11 @@ impl Game {
         self.camera.following() == Some(AVATAR)
     }
 
+    /// The view is on the Avatar himself (see [`Camera::on`](crate::camera::Camera::on)).
+    pub fn view_on_avatar(&self) -> bool {
+        self.camera.on(&self.world, AVATAR)
+    }
+
     /// The Avatar is dead: the game is over until a save is loaded.
     pub fn avatar_dead(&self) -> bool {
         self.avatar_dead
