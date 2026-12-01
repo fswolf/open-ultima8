@@ -284,7 +284,9 @@ impl App {
     }
 
     pub(crate) fn window_size(&self) -> (f32, f32) {
-        let sz = self.window.as_ref().map_or(winit::dpi::PhysicalSize::new(1, 1), |w| w.inner_size());
+        // (No window: the tests' 1280 by 800.)
+        let none = if cfg!(test) { (1280, 800) } else { (1, 1) };
+        let sz = self.window.as_ref().map_or(winit::dpi::PhysicalSize::new(none.0, none.1), |w| w.inner_size());
         (sz.width.max(1) as f32, sz.height.max(1) as f32)
     }
 
@@ -322,6 +324,12 @@ impl App {
     }
 
     /// Mouse position on the overlay (game pixels at the interface's scale).
+    /// [`mouse_game`](Self::mouse_game) to a fraction of a game pixel.
+    pub(crate) fn mouse_game_f(&self) -> (f64, f64) {
+        let s = self.view.scale as f64;
+        (self.mouse.0 / s, self.mouse.1 / s)
+    }
+
     pub(crate) fn mouse_game(&self) -> (i32, i32) {
         let s = self.view.scale as f64;
         ((self.mouse.0 / s) as i32, (self.mouse.1 / s) as i32)
@@ -329,9 +337,15 @@ impl App {
 
     /// Mouse position in the world (screen coordinates, game pixels).
     pub(crate) fn mouse_world(&self) -> (i32, i32) {
+        let (x, y) = self.mouse_world_f();
+        (x.floor() as i32, y.floor() as i32)
+    }
+
+    /// [`mouse_world`](Self::mouse_world) to a fraction of a game pixel.
+    pub(crate) fn mouse_world_f(&self) -> (f64, f64) {
         let ((x, y), _) = self.world_view();
         let z = self.view.zoom as f64;
-        ((x as f64 + self.mouse.0 / z).floor() as i32, (y as f64 + self.mouse.1 / z).floor() as i32)
+        (x as f64 + self.mouse.0 / z, y as f64 + self.mouse.1 / z)
     }
 
     /// The least zoom for this window (a big screen doesn't show the whole map at once).

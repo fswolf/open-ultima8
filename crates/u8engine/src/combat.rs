@@ -204,9 +204,13 @@ impl Game {
                     // Then back to standing (in stance if fighting) the way they faced before: a
                     // reader thrown back in his chair is soon reading again.
                     let facing = self.world.facing(&self.data, target).unwrap_or((dir + 4) % 8);
-                    self.world.play(&self.data, target, action::STUMBLE, (dir + 4) % 8);
+                    let stumble = self.world.play(&self.data, target, action::STUMBLE, (dir + 4) % 8);
                     let stand = if self.world.in_combat(target) { action::COMBAT_STAND } else { action::STAND };
-                    self.world.then_play(target, stand, facing);
+                    match stumble {
+                        // (Backed into something at once: no stumble, just the stand.)
+                        Some(0) => _ = self.world.play(&self.data, target, stand, facing),
+                        _ => self.world.then_play(target, stand, facing),
+                    }
                     // A kick stuns it a while, by how hard; spiked ones (one time in three) half
                     // as long, those in magic leggings half again as long.
                     let spiked = self.defence_type(target) & dmg::PIERCE != 0;

@@ -16,7 +16,8 @@ pub fn get_dir(c: &mut Ctx) -> u32 {
 }
 
 /// doAnim(action, dir, …): show the action's first frame facing `dir`, and return a process that
-/// ends after the animation would have played (scripts wait on it).
+/// ends when the animation does (scripts wait on it): after it has played, or as it fails,
+/// running into something (none if it failed on its first frame: ANIMPRIM.C).
 pub fn do_anim(c: &mut Ctx) -> u32 {
     let id = c.this();
     // (Direction 8 is "the way it faces now".)
@@ -25,8 +26,13 @@ pub fn do_anim(c: &mut Ctx) -> u32 {
         _ => c.host.dir(id) as usize,
     };
     let action = c.arg2(4) as usize;
-    let ticks = c.host.play(id, action, dir).map_or(4, |t| t.max(2));
-    c.vm.spawn_timer(id, ticks) as u32
+    let ticks = match c.host.play(id, action, dir) {
+        Some(0) => return 0,
+        t => t.map_or(4, |t| t.max(2)),
+    };
+    let pid = c.vm.spawn_timer(id, ticks);
+    c.host.wait_on_acting(id, pid);
+    pid as u32
 }
 
 /// getMap: the map an actor is on (one sent to another map is still known here, in the void).

@@ -25,6 +25,10 @@ pub(super) struct Acting {
     pub(super) before: Option<Item>,
     /// What to play when this ends (action, facing).
     pub(super) then: Option<(usize, usize)>,
+    /// An unstoppable action that ran into something: it plays on without moving.
+    pub(super) stuck: bool,
+    /// The script's process waiting on it (doAnim's), ended with it if it fails.
+    pub(super) proc: crate::usecode::Pid,
 }
 
 /// The frames an action of `size` frames plays (ANIMPRIM.C figureStartingPhase and process): a
@@ -69,6 +73,12 @@ pub fn two_step(flags: u16) -> bool {
 /// ANIM.DAT action flags (ScummVM's AnimAction).
 const TWO_STEP: u16 = 0x0001;
 const LOOPING: u16 = 0x0004;
+/// Plays on, without moving, when it runs into something (ASTREAM.H unstoppable).
+const UNSTOPPABLE: u16 = 0x0008;
+/// Hangs in the air: failing, it doesn't fall (ASTREAM.H hanging).
+const HANGING: u16 = 0x0080;
+/// The last action of one whose action failed (ANIMPRIM.C failFunction).
+const FAILED: usize = 61;
 /// The actor is gone once the action ends (ASTREAM.H destroyActor): the deaths of ghosts, skulls,
 /// air servants, changelings and shapes 81 and 808.
 const DESTROYS: u16 = 0x8000;
@@ -143,7 +153,8 @@ impl World {
     }
 
     /// Start `id` on `action` facing `dir` (instead of whatever it was playing). Returns how
-    /// many ticks it takes, or None if its shape has no such action.
+    /// many ticks it takes (0: its first frame won't go, so it failed at once, see
+    /// [`fail`](Self::fail)), or None if its shape has no such action.
     pub fn play(&mut self, gd: &GameData, id: ObjId, action: usize, dir: usize) -> Option<u32> {
         self.play_part(gd, id, action, dir, 0)
     }
@@ -151,7 +162,7 @@ impl World {
     /// [`play`](Self::play), stopping after `steps` frames (0: all of them). A two-step action
     /// cut short doesn't count as a step taken (the same foot leads next time).
     pub fn play_part(&mut self, gd: &GameData, id: ObjId, action: usize, dir: usize, steps: usize) -> Option<u32> {
-        let mut it = self.get(id)?;
+        let it = self.get(id)?;
         let before = Some(it);
         let a = gd.anims.get(it.shape, action)?;
         let mut frames = self.frames_to_play(id, action, a.flags, a.frames.get(dir)?.len());
@@ -159,12 +170,16 @@ impl World {
         if cut {
             frames.truncate(steps);
         }
-        let (frame, flip) = crate::avatar::anim_frame(gd, it.shape, action, dir, *frames.first()?)?;
-        it.frame = frame;
-        it.flags = if flip { it.flags | item_flag::FLIPPED } else { it.flags & !item_flag::FLIPPED };
-        self.set(gd, id, it);
+        crate::avatar::anim_frame(gd, it.shape, action, dir, *frames.first()?)?;
         self.acting.retain(|a| a.id != id);
-        self.act_move(gd, id, action, dir, frames[0]);
+        // (Its first frame too must fit, or it fails before anything shows: he only turns.)
+        let to = self.frame_to(gd, id, action, dir, frames[0]);
+        if to.is_err() && a.flags & UNSTOPPABLE == 0 {
+            self.last_dir.insert(id, dir);
+            self.fail(gd, id, action, dir, None, 0);
+            return Some(0);
+        }
+        self.show_frame(gd, id, action, dir, frames[0], to.ok().flatten());
         let (per, two_step) = (per_frame(a), a.flags & TWO_STEP != 0 && !cut);
         let ticks = frames.len() as u32 * per;
         self.acting.push(Acting {
@@ -179,6 +194,8 @@ impl World {
             two_step,
             before,
             then: None,
+            stuck: to.is_err(),
+            proc: 0,
         });
         self.last_anim.insert(id, action);
         self.last_dir.insert(id, dir);
@@ -210,6 +227,12 @@ impl World {
     /// Which foot `id` leads with next: true for a two-step action's first half.
     pub fn first_step(&self, id: ObjId) -> bool {
         self.first_step.contains(&id)
+    }
+    pub fn set_first_step(&mut self, id: ObjId, on: bool) {
+        match on {
+            true => self.first_step.insert(id),
+            false => self.first_step.remove(&id),
+        };
     }
 
     /// The way `id` faces: as its frame shows it, or (a frame no walking or standing has, such
@@ -264,33 +287,70 @@ impl World {
             two_step: false,
             before,
             then: None,
+            stuck: false,
+            proc: 0,
         });
         self.last_anim.insert(id, as_action);
         Some(len as u32 * per)
     }
 
-    /// The step a frame of an action takes (ScummVM's AnimationTracker): 4 × its forward
-    /// amount along the facing, and its rise; a frame on the ground climbs and drops as walking
-    /// does. Something in the way: no step (the action plays on in place).
-    fn act_move(&mut self, gd: &GameData, id: ObjId, action: usize, dir: usize, step: usize) {
-        let Some(it) = self.get(id) else { return };
+    /// Where frame `step` of `action` takes `id` (ANIMPRIM.C process): 4 × its forward amount
+    /// along the facing, and its rise; a frame on the ground climbs and drops as walking does.
+    /// None: it has no move. Err: something's in the way. The move is all or none (ITEM.C
+    /// superlegal_move); the original also tells a thing hit from a way blocked by nothing (as
+    /// a drop too deep), which ours can't, so every block counts as a hit. He's mirrored as the
+    /// frame is first, as the original does before the move (a mirrored footpad turns).
+    fn frame_to(
+        &mut self,
+        gd: &GameData,
+        id: ObjId,
+        action: usize,
+        dir: usize,
+        step: usize,
+    ) -> Result<Option<(i32, i32, i32)>, ()> {
+        let mut it = self.get(id).ok_or(())?;
         let Some(f) = gd.anims.get(it.shape, action).and_then(|a| a.frames.get(dir)?.get(step).copied()) else {
-            return;
+            return Ok(None);
         };
+        if let Some((_, flip)) = crate::avatar::anim_frame(gd, it.shape, action, dir, step) {
+            if flip != (it.flags & item_flag::FLIPPED != 0) {
+                it.flags ^= item_flag::FLIPPED;
+                self.set(gd, id, it);
+            }
+        }
         let fwd = 4 * f.ddir as i32;
         let (dx, dy, dz) = (crate::geom::DIRS[dir].0 * fwd, crate::geom::DIRS[dir].1 * fwd, f.dz as i32);
         let ground = f.flags & u8data::anim::AnimFrame::ON_GROUND != 0;
-        let to = match (dx, dy, dz) {
-            (0, 0, 0) => None,
-            _ if ground => self.try_walk(id, dx, dy),
-            _ => self.try_move_air(id, dx, dy, dz),
-        };
-        if let Some((x, y, z)) = to {
-            let mut it = it;
-            (it.x, it.y, it.z) = (x, y, z);
-            self.set(gd, id, it);
+        match (dx, dy, dz) {
+            (0, 0, 0) => Ok(None),
+            _ if ground => self.try_walk(id, dx, dy).map(Some).ok_or(()),
+            _ => self.try_move_air(id, dx, dy, dz).map(Some).ok_or(()),
         }
-        // Its sound, and a footstep on what it now stands on.
+    }
+
+    /// Show frame `step` of `action`, `id` moved `to` where it took him: its sprite, its sound,
+    /// a footstep on what he now stands on, and what a ghost or a skull does on it.
+    fn show_frame(
+        &mut self,
+        gd: &GameData,
+        id: ObjId,
+        action: usize,
+        dir: usize,
+        step: usize,
+        to: Option<(i32, i32, i32)>,
+    ) {
+        let Some(mut it) = self.get(id) else { return };
+        let Some(f) = gd.anims.get(it.shape, action).and_then(|a| a.frames.get(dir)?.get(step).copied()) else {
+            return;
+        };
+        if let Some((frame, flip)) = crate::avatar::anim_frame(gd, it.shape, action, dir, step) {
+            it.frame = frame;
+            it.flags = if flip { it.flags | item_flag::FLIPPED } else { it.flags & !item_flag::FLIPPED };
+        }
+        if let Some((x, y, z)) = to {
+            (it.x, it.y, it.z) = (x, y, z);
+        }
+        self.set(gd, id, it);
         if f.sfx != 0 {
             self.sounds.push((f.sfx as u16, id, None));
         }
@@ -300,6 +360,60 @@ impl World {
             && matches!(it.shape, crate::monsters::GHOST | crate::monsters::SKULL)
         {
             self.calls.push((id, action));
+        }
+    }
+
+    /// `id`'s action ran into something and fails (ANIMPRIM.C failFunction, fail): the frame
+    /// isn't shown nor the feet switched, the last action is 61, the process waiting on it
+    /// (`proc`) ends, and he plays what was to come next or, with nothing, stands in its facing
+    /// (a combat stand in combat). Unless the action hangs he falls if nothing holds him up.
+    /// One that ends with him gone still does, and nothing more (what was queued goes with
+    /// him: ITEMCACH.C destroy). (Not the original's hurt on running into
+    /// something, header bits 0x10 and 0x20: only the Avatar's own run and jumps have them,
+    /// and acts.rs deals those.)
+    fn fail(
+        &mut self,
+        gd: &GameData,
+        id: ObjId,
+        action: usize,
+        dir: usize,
+        then: Option<(usize, usize)>,
+        proc: crate::usecode::Pid,
+    ) {
+        let Some(it) = self.get(id) else { return };
+        self.last_anim.insert(id, FAILED);
+        *self.fails.entry(id).or_default() += 1;
+        if proc != 0 {
+            self.failed.push(proc);
+        }
+        if self.note_destroys(gd, id, action) {
+            return;
+        }
+        let hangs = gd.anims.get(it.shape, action).is_some_and(|a| a.flags & HANGING != 0);
+        if !hangs && self.floor_under(id).is_none_or(|f| f < it.z) {
+            self.aloft.push(id);
+        }
+        use u8data::anim::action::{COMBAT_STAND, STAND};
+        let stand = match self.in_combat(id) && gd.anims.get(it.shape, COMBAT_STAND).is_some() {
+            true => COMBAT_STAND,
+            false => STAND,
+        };
+        match then {
+            Some((action, dir)) => self.play(gd, id, action, dir),
+            None if action != stand => self.play(gd, id, stand, dir),
+            None => None,
+        };
+    }
+
+    /// How many of `id`'s actions have failed.
+    pub fn fails(&self, id: ObjId) -> u32 {
+        self.fails.get(&id).copied().unwrap_or(0)
+    }
+
+    /// The script's process `proc` waits on what `id` is acting out: it ends if that fails.
+    pub fn wait_on_acting(&mut self, id: ObjId, proc: crate::usecode::Pid) {
+        if let Some(a) = self.acting.iter_mut().find(|a| a.id == id) {
+            a.proc = proc;
         }
     }
 
@@ -393,14 +507,25 @@ impl World {
             }
             let Some(mut it) = self.get(a.id) else { return false };
             let frame_no = a.frames[a.step];
-            if let Some((frame, flip)) = crate::avatar::anim_frame(gd, it.shape, a.action, a.dir, frame_no) {
-                it.frame = frame;
-                it.flags = if flip { it.flags | item_flag::FLIPPED } else { it.flags & !item_flag::FLIPPED };
-                self.set(gd, a.id, it);
+            if a.backwards {
+                if let Some((frame, flip)) = crate::avatar::anim_frame(gd, it.shape, a.action, a.dir, frame_no) {
+                    it.frame = frame;
+                    it.flags = if flip { it.flags | item_flag::FLIPPED } else { it.flags & !item_flag::FLIPPED };
+                    self.set(gd, a.id, it);
+                }
+                return true;
             }
-            if !a.backwards {
-                self.act_move(gd, a.id, a.action, a.dir, frame_no);
+            let to = match a.stuck {
+                true => Ok(None),
+                false => self.frame_to(gd, a.id, a.action, a.dir, frame_no),
+            };
+            let unstoppable = gd.anims.get(it.shape, a.action).is_some_and(|x| x.flags & UNSTOPPABLE != 0);
+            if to.is_err() && !unstoppable {
+                self.fail(gd, a.id, a.action, a.dir, a.then, a.proc);
+                return false;
             }
+            a.stuck |= to.is_err();
+            self.show_frame(gd, a.id, a.action, a.dir, frame_no, to.ok().flatten());
             true
         });
         for (id, action, dir) in next {
@@ -408,6 +533,7 @@ impl World {
         }
         playing.append(&mut self.acting); // any started meanwhile (or next)
         self.acting = playing;
+        aloft.append(&mut self.aloft);
         aloft
     }
 
@@ -430,11 +556,13 @@ impl World {
     }
 
     /// An action of `id`'s that ends with it gone (ANIMPRIM.C pop and fail): noted for the game.
-    fn note_destroys(&mut self, gd: &GameData, id: ObjId, action: usize) {
+    fn note_destroys(&mut self, gd: &GameData, id: ObjId, action: usize) -> bool {
         let shape = self.get(id).map_or(0, |it| it.shape);
-        if id != super::AVATAR && gd.anims.get(shape, action).is_some_and(|a| a.flags & DESTROYS != 0) {
+        let gone = id != super::AVATAR && gd.anims.get(shape, action).is_some_and(|a| a.flags & DESTROYS != 0);
+        if gone {
             self.gone.push(id);
         }
+        gone
     }
 
     pub fn overlay(&self, id: ObjId) -> Option<Overlay> {

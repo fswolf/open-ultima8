@@ -5,12 +5,18 @@ use crate::slider::{Answer, Dest, Slider};
 use u8engine::{DropKind, Place};
 
 /// Where the carried thing would go, shown as its outline (the original moves a see-through
-/// copy of it there as the mouse moves: WORLD.C preDragItem, dragItem): on the map, or in a
-/// window (under the pointer).
+/// copy of it there as the mouse moves: WORLD.C preDragItem, dragItem): its origin on the map's
+/// screen, or in the view's windows, held where it was grabbed. In game pixels to a fraction,
+/// so it glides with the pointer (ours: DOS's pointer is on the game's own pixels).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Ghost {
-    Map((i32, i32, i32)),
-    Window,
+    Map((f64, f64)),
+    Window((f64, f64)),
+}
+
+/// To whole game pixels (where a thing lands).
+fn whole((x, y): (f64, f64)) -> (i32, i32) {
+    (x.floor() as i32, y.floor() as i32)
 }
 
 impl App {
@@ -145,6 +151,7 @@ impl App {
             } else {
                 self.press = Some(self.mouse);
                 self.press_item = self.item_under_mouse().filter(|_| !self.game.in_stasis());
+                self.grab = self.press_item.and_then(|id| self.grab_at(id)).unwrap_or_default();
                 self.dragging = false;
             }
             return;
@@ -201,6 +208,22 @@ impl App {
         (!e.traits.actor).then_some(id)
     }
 
+    /// Where on `id` the pointer is: the pointer less its drawn origin (game pixels, in a window
+    /// or on the map). It's carried held there (WORLD.C prePreDragItem).
+    fn grab_at(&self, id: ObjId) -> Option<(f64, f64)> {
+        let (art, w) = (self.art.as_ref()?, &self.game.world);
+        let (p, (x, y)) = match self.windows.item_at(&self.game.data, art, w, id) {
+            Some(o) => (self.mouse_game_f(), o),
+            None => (self.mouse_world_f(), w.get(id).map(|it| u8render::project(it.x, it.y, it.z))?),
+        };
+        Some((p.0 - x as f64, p.1 - y as f64))
+    }
+
+    /// The carried thing's origin with the pointer at `p` (game pixels, either kind).
+    fn held_at(&self, p: (f64, f64)) -> (f64, f64) {
+        (p.0 - self.grab.0, p.1 - self.grab.1)
+    }
+
     /// Put down the item carried by the mouse: into the window (or the bag in a window) under it,
     /// else on whatever's under it on the map.
     pub(super) fn drop_item(&mut self, id: ObjId) {
@@ -210,10 +233,12 @@ impl App {
             Some(pile) => Dest::Pile(pile),
             None => {
                 let (gx, gy) = self.mouse_game();
+                let (at, on_map) =
+                    (whole(self.held_at(self.mouse_game_f())), whole(self.held_at(self.mouse_world_f())));
                 let Some(art) = &self.art else { return };
                 let (gd, world) = (&self.game.data, &self.game.world);
                 let wearable = world.get(id).is_some_and(|it| u8engine::equip::Slot::of(gd, it.shape).is_some());
-                match self.windows.drop_target(gd, art, world, gx, gy, id) {
+                match self.windows.drop_target(gd, art, world, (gx, gy), at, id) {
                     Some(gumps::Drop::Into(container, at)) => Dest::To(u8engine::Place::Into { container, at }),
                     Some(gumps::Drop::Wear) if wearable => {
                         if let Err(why) = self.game.equip(id) {
@@ -223,7 +248,7 @@ impl App {
                     }
                     Some(gumps::Drop::Wear) => Dest::Stow,
                     Some(gumps::Drop::Nowhere) => return self.notice("It won't go there."),
-                    None => match self.map_drop(id, self.mouse_world()) {
+                    None => match self.map_drop(id, self.mouse_world(), on_map) {
                         Some(to) => Dest::To(to),
                         None => return self.notice("It won't go there."),
                     },
@@ -257,19 +282,20 @@ impl App {
             return (None, None); // (onto a pile it goes with)
         }
         let (gx, gy) = self.mouse_game();
+        let (in_win, on_map) = (self.held_at(self.mouse_game_f()), self.held_at(self.mouse_world_f()));
         let Some(art) = &self.art else { return (None, None) };
-        let target = self.windows.drop_target(&self.game.data, art, &self.game.world, gx, gy, id);
+        let target = self.windows.drop_target(&self.game.data, art, &self.game.world, (gx, gy), whole(in_win), id);
         let to = match target {
             Some(gumps::Drop::Into(container, at)) => Some(Place::Into { container, at }),
             Some(gumps::Drop::Wear) => return (None, None),
             Some(gumps::Drop::Nowhere) => None,
-            None => self.map_drop(id, self.mouse_world()),
+            None => self.map_drop(id, self.mouse_world(), whole(on_map)),
         };
         match to.map(|to| (self.game.drop_kind(id, to), to)) {
             None | Some((DropKind::Refused, _)) => (None, Some(mouse::CROSS)),
             Some((DropKind::Throw, _)) => (None, Some(mouse::TARGET)),
-            Some((DropKind::Put, Place::Map(p))) => (Some(Ghost::Map(p)), None),
-            Some((DropKind::Put, Place::Into { .. })) if target.is_some() => (Some(Ghost::Window), None),
+            Some((DropKind::Put, Place::Map(_))) => (Some(Ghost::Map(on_map)), None),
+            Some((DropKind::Put, Place::Into { .. })) if target.is_some() => (Some(Ghost::Window(in_win)), None),
             Some((DropKind::Put, Place::Into { .. })) => (None, None), // (into a bag on the map)
         }
     }
@@ -323,9 +349,11 @@ impl App {
         under.filter(|&t| self.game.can_merge(id, t) && self.game.within_reach(t))
     }
 
-    /// Where an item dropped on the map at screen point (sx, sy) goes: into the bag or chest
-    /// drawn there, else onto the topmost surface drawn there, centred under the pointer.
-    pub(super) fn map_drop(&mut self, id: ObjId, (sx, sy): (i32, i32)) -> Option<u8engine::Place> {
+    /// Where an item dropped on the map with the pointer at screen point (sx, sy) goes: into the
+    /// bag or chest drawn there, else onto the topmost surface drawn there, its origin at screen
+    /// point `at` at that height (the pointer less where it was grabbed: EDITEM.C
+    /// calculateLocation).
+    pub(super) fn map_drop(&mut self, id: ObjId, (sx, sy): (i32, i32), at: (i32, i32)) -> Option<u8engine::Place> {
         let opts = self.view.opts;
         let under = self.painter.pick_all(&self.game.data, &mut self.game.world, sx, sy, true, opts);
         let w = &self.game.world;
@@ -338,11 +366,8 @@ impl App {
         let below = Some(top).filter(|&o| w.index(o).is_some_and(|i| w.entry(i).traits.land))?;
         let z = w.entry(w.index(below)?).z1;
         // Screen to world at height z (sx = x/4 - y/4, sy = x/8 + y/8 - z; to within a unit or two).
-        let (sum, diff) = (8 * (sy + z), 4 * sx);
-        let it = w.get(id)?;
-        let flipped = it.flags & u8engine::world::item_flag::FLIPPED != 0;
-        let (dx, dy, _) = self.game.data.typeflags.get(it.shape).footpad(flipped);
-        Some(u8engine::Place::Map(((sum + diff) / 2 + dx / 2, (sum - diff) / 2 + dy / 2, z)))
+        let (sum, diff) = (4 * (at.1 + z), 2 * at.0);
+        Some(u8engine::Place::Map((sum + diff, sum - diff, z)))
     }
 
     /// A left press on a window's frame: bring it forward and drag it, or (double-click) use what
@@ -483,9 +508,6 @@ impl App {
                 }
             }
         }
-        if self.item_drag.is_some() {
-            self.update_drag();
-        }
         // Middle drag pans; with a free camera, so does left drag.
         let left_pan = self.press.filter(|_| self.dragging && !self.controlling() && self.item_drag.is_none());
         if let Some(d) = self.pan.or(left_pan) {
@@ -601,5 +623,213 @@ impl App {
         self.mouse_jump = true;
         self.left_jumped = self.left;
         self.press = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use u8engine::{avatar::Input, Game, Place};
+
+    type Rect = [i32; 4];
+
+    /// Save 2 with the backpack open, interface and zoom at 4: the app, the pack and the bottle in it.
+    fn carrying() -> Option<(App, ObjId, ObjId)> {
+        let dir = std::path::PathBuf::from(std::env::var("U8_DATA").ok()?);
+        let mut a = App::new(Game::open(&dir, Some(2), None).ok()?, &dir);
+        (a.view.scale, a.view.zoom, a.view.zoom_to, a.view.mode) = (4, 4.0, 4.0, crate::view::Mode::Nearest);
+        look_at(&mut a, 0, 0);
+        let pack = a.game.backpack()?;
+        a.game.trigger(pack, u8engine::usecode::event::USE);
+        tick(&mut a, 10);
+        let bottle = a
+            .game
+            .world
+            .contents(pack)
+            .into_iter()
+            .find(|&id| a.game.world.get(id).is_some_and(|it| it.shape == 579))?;
+        // (The pack's window up out of the way, the bottle at (100, 40): the Avatar's in the middle.)
+        let r = in_pack(&a, bottle)?;
+        a.windows.move_by(pack, 100 - r[0], 40 - r[1]);
+        Some((a, pack, bottle))
+    }
+
+    /// The view on the floor by the Avatar, `dx`, `dy` from him (world units).
+    fn look_at(a: &mut App, dx: i32, dy: i32) {
+        let (x, y) = floor_by_avatar(a, dx, dy);
+        (a.view.cam, a.view.opts.max_z) = ((x as f32, y as f32), a.game.roof()); // (the roof cut away)
+        let v = a.view_rect();
+        a.painter.sync(&a.game.data, &mut a.game.world, v);
+    }
+
+    fn tick(a: &mut App, n: usize) {
+        for _ in 0..n {
+            a.game.update(1.0 / 30.0, &Input::default());
+            for e in a.game.take_events() {
+                a.event(e);
+            }
+        }
+    }
+
+    /// The pointer onto game pixel (x, y) of the windows (its middle), or of the map's screen.
+    fn point_win(a: &mut App, (x, y): (i32, i32)) {
+        let s = a.view.scale as f64;
+        a.moved_to(((x as f64 + 0.5) * s, (y as f64 + 0.5) * s));
+    }
+    fn point_map(a: &mut App, (x, y): (i32, i32)) {
+        let v = a.view_rect();
+        a.painter.sync(&a.game.data, &mut a.game.world, v); // (as each frame does)
+        let ((ox, oy), _) = a.world_view();
+        let z = a.view.zoom as f64;
+        a.moved_to(((x as f64 + 0.5 - ox as f64) * z, (y as f64 + 0.5 - oy as f64) * z));
+    }
+
+    /// Pressed at `from`, carried to `to` (a few steps), let go.
+    fn drag(a: &mut App, from: (i32, i32), to: (i32, i32), point: fn(&mut App, (i32, i32))) {
+        point(a, from);
+        a.left_button(true);
+        for k in 1..=4 {
+            point(a, (from.0 + (to.0 - from.0) * k / 4, from.1 + (to.1 - from.1) * k / 4));
+        }
+        a.left_button(false);
+    }
+
+    fn in_pack(a: &App, id: ObjId) -> Option<Rect> {
+        a.windows.item_rect(&a.game.data, a.art.as_ref()?, &a.game.world, id)
+    }
+    fn on_map(a: &App, id: ObjId) -> Option<Rect> {
+        let it = a.game.world.get(id).filter(|_| a.game.world.container(id).is_none())?;
+        let f = a.game.data.shapes.frame(it.shape, it.frame)?;
+        let (x, y) = u8render::project(it.x, it.y, it.z);
+        Some([x - f.xoff, y - f.yoff, f.width as i32, f.height as i32])
+    }
+
+    /// Somewhere on the floor by the Avatar (game pixels of the map's screen).
+    fn floor_by_avatar(a: &App, dx: i32, dy: i32) -> (i32, i32) {
+        let av = a.game.world.get(AVATAR).unwrap();
+        u8render::project(av.x + dx, av.y + dy, av.z)
+    }
+
+    /// The thing's held where it was grabbed (WORLD.C prePreDragItem): dropped in the pack, the
+    /// bottle's top is as far above the pointer as it was pressed below it (DOS: 4 and 14).
+    #[test]
+    #[ignore]
+    fn a_thing_in_a_window_is_held_where_grabbed() {
+        let Some((mut a, _, bottle)) = carrying() else { return assert!(std::env::var("U8_DATA").is_err()) };
+        for (below, by) in [(5, -8), (14, 8)] {
+            let was = in_pack(&a, bottle).unwrap();
+            let from = (was[0] + 3, was[1] + below);
+            let to = (from.0 + by, from.1 + by);
+            drag(&mut a, from, to, point_win);
+            let r = in_pack(&a, bottle).expect("still in the pack");
+            assert_eq!((to.0 - r[0], to.1 - r[1]), (3, below), "grabbed {below} below its top");
+        }
+    }
+
+    /// On the floor too: grabbed by its middle, it lands with its middle under the pointer
+    /// (DOS: within a pixel; ours used to be about 5 higher).
+    #[test]
+    #[ignore]
+    fn a_thing_on_the_floor_is_held_where_grabbed() {
+        let Some((mut a, _, bottle)) = carrying() else { return assert!(std::env::var("U8_DATA").is_err()) };
+        let av = a.game.world.get(AVATAR).unwrap();
+        a.game.move_item(bottle, Place::Map((av.x + 64, av.y, av.z))).expect("put down by him");
+        look_at(&mut a, 0, 0);
+        for (dx, dy) in [(-128, 0), (0, -128)] {
+            let r = on_map(&a, bottle).unwrap();
+            let from = (r[0] + r[2] / 2, r[1] + r[3] / 2);
+            let to = floor_by_avatar(&a, dx, dy);
+            drag(&mut a, from, to, point_map);
+            let r = on_map(&a, bottle).expect("on the floor");
+            let mid = (r[0] + r[2] / 2, r[1] + r[3] / 2);
+            assert!((mid.0 - to.0).abs() <= 1 && (mid.1 - to.1).abs() <= 1, "middle {mid:?}, pointer {to:?}");
+        }
+    }
+
+    /// The grab survives the trip: from the pack to the floor and back, the point pressed is
+    /// under the pointer (within a game pixel) where it's let go.
+    #[test]
+    #[ignore]
+    fn the_grab_holds_between_window_and_floor() {
+        let Some((mut a, pack, bottle)) = carrying() else { return assert!(std::env::var("U8_DATA").is_err()) };
+        // (Room in the pack to put it back: the save's is over full with a bag in it.)
+        let bag =
+            a.game.world.contents(pack).into_iter().find(|&id| a.game.world.get(id).is_some_and(|it| it.shape == 529));
+        let av = a.game.world.get(AVATAR).unwrap();
+        a.game.world.move_to_map(&a.game.data, bag.unwrap(), (av.x, av.y + 64, av.z));
+        let r = in_pack(&a, bottle).unwrap();
+        let grab = (r[2] / 2 - 2, 6);
+        point_win(&mut a, (r[0] + grab.0, r[1] + grab.1));
+        a.left_button(true);
+        let to = floor_by_avatar(&a, 0, -128);
+        for _ in 0..3 {
+            point_map(&mut a, to);
+        }
+        a.left_button(false);
+        let r = on_map(&a, bottle).expect("on the floor");
+        assert!((to.0 - r[0] - grab.0).abs() <= 1 && (to.1 - r[1] - grab.1).abs() <= 1, "{r:?} {to:?}");
+        // And back into the pack, pressed somewhere else on it.
+        let grab = (r[2] / 2, r[3] - 4);
+        point_map(&mut a, (r[0] + grab.0, r[1] + grab.1));
+        a.left_button(true);
+        let to = (100 + grab.0, 40 + grab.1); // (where it was in the pack)
+        for _ in 0..3 {
+            point_win(&mut a, to);
+        }
+        a.left_button(false);
+        let r = in_pack(&a, bottle).expect("in the pack again");
+        assert!((to.0 - r[0] - grab.0).abs() <= 1 && (to.1 - r[1] - grab.1).abs() <= 1, "{r:?} {to:?}");
+    }
+
+    /// The outline glides with the pointer, not the game's pixel grid: at scale and zoom 4, a
+    /// window pixel's move moves it a window pixel, over a window and over the floor.
+    #[test]
+    #[ignore]
+    fn the_outline_follows_the_pointer_smoothly() {
+        let Some((mut a, _, bottle)) = carrying() else { return assert!(std::env::var("U8_DATA").is_err()) };
+        let r = in_pack(&a, bottle).unwrap();
+        point_win(&mut a, (r[0] + 3, r[1] + 5));
+        a.left_button(true);
+        let start = a.mouse;
+        a.moved_to((start.0 + 10.0, start.1 + 4.0)); // (a drag now)
+        let (_, ui_ss) = a.set_scales();
+        let mut seen = vec![];
+        for k in 0..8 {
+            a.moved_to((start.0 + 10.0 + k as f64, start.1 + 4.0));
+            a.update_drag();
+            let Some(Ghost::Window(at)) = a.drag_ghost else { panic!("an outline in the pack: {:?}", a.drag_ghost) };
+            seen.push(crate::draw::ghost_px(at, (0, 0), ui_ss).0);
+        }
+        assert!(seen.windows(2).all(|w| w[1] - w[0] == 1), "in the pack: {seen:?}");
+        let to = floor_by_avatar(&a, 0, -128);
+        point_map(&mut a, to);
+        let (world_ss, _) = a.set_scales();
+        let (start, o) = (a.mouse, a.view_origin());
+        seen.clear();
+        for k in 0..8 {
+            a.moved_to((start.0 + k as f64, start.1));
+            a.update_drag();
+            let Some(Ghost::Map(at)) = a.drag_ghost else { panic!("an outline on the floor: {:?}", a.drag_ghost) };
+            seen.push(crate::draw::ghost_px(at, o, world_ss).0);
+        }
+        assert!(seen.windows(2).all(|w| w[1] - w[0] == 1), "on the floor: {seen:?}");
+    }
+
+    /// A press that's let go where it was is a click as before: a look, nothing moved; two, a use.
+    #[test]
+    #[ignore]
+    fn a_press_without_a_move_is_still_a_click() {
+        let Some((mut a, _, bottle)) = carrying() else { return assert!(std::env::var("U8_DATA").is_err()) };
+        let r = in_pack(&a, bottle).unwrap();
+        point_win(&mut a, (r[0] + 3, r[1] + 5));
+        a.left_button(true);
+        a.left_button(false);
+        assert_eq!(in_pack(&a, bottle), Some(r), "not moved");
+        assert_eq!(a.pending_look.map(|l| l.0), Some(bottle), "a look to come");
+        assert!(a.item_drag.is_none());
+        a.left_button(true);
+        a.left_button(false);
+        assert_eq!(in_pack(&a, bottle), Some(r), "not moved");
+        assert!(a.pending_look.is_none(), "a double click: used, no look");
     }
 }

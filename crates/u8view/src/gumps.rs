@@ -240,25 +240,34 @@ impl Windows {
     /// Where an item in an open window is drawn ([x, y, w, h], game pixels in the view): for
     /// speech over things in a bag.
     pub fn item_rect(&self, gd: &GameData, art: &GumpArt, world: &World, id: ObjId) -> Option<[i32; 4]> {
-        let parent = world.container(id)?;
-        let w = self.wins.iter().rev().find(|w| w.item == parent)?;
-        let it = world.get(id)?;
-        let look = w.look(gd, art, &it);
-        let f = gd.shapes.frame(it.shape, look.frame)?;
+        let look = self.look_of(gd, art, world, id)?;
+        let f = gd.shapes.frame(world.get(id)?.shape, look.frame)?;
         let (x, y) = look.at;
         Some([x - f.xoff, y - f.yoff, f.width as i32, f.height as i32])
     }
 
-    /// What an item dropped at (x, y) would do. Onto a bag in a window: go into that bag; onto a
-    /// window: into its container where it was dropped; onto the paperdoll: be worn. None if
-    /// (x, y) isn't over a window (it goes onto the map).
+    /// Where an item in an open window is drawn from (its origin, game pixels in the view).
+    pub fn item_at(&self, gd: &GameData, art: &GumpArt, world: &World, id: ObjId) -> Option<(i32, i32)> {
+        Some(self.look_of(gd, art, world, id)?.at)
+    }
+
+    fn look_of(&self, gd: &GameData, art: &GumpArt, world: &World, id: ObjId) -> Option<Look> {
+        let parent = world.container(id)?;
+        let w = self.wins.iter().rev().find(|w| w.item == parent)?;
+        Some(w.look(gd, art, &world.get(id)?))
+    }
+
+    /// What an item dropped with the pointer at (x, y) would do. Onto a bag in a window: go into
+    /// that bag; onto a window: into its container, its origin at `at` (the pointer less where it
+    /// was grabbed; kept inside); onto the paperdoll: be worn. None if (x, y) isn't over a window
+    /// (it goes onto the map).
     pub fn drop_target(
         &self,
         gd: &GameData,
         art: &GumpArt,
         world: &World,
-        x: i32,
-        y: i32,
+        (x, y): (i32, i32),
+        at: (i32, i32),
         dropped: ObjId,
     ) -> Option<Drop> {
         let w = match self.hit(gd, art, world, x, y)? {
@@ -279,7 +288,7 @@ impl Windows {
             return Some(Drop::Wear);
         }
         let a = art.area(w.gump);
-        let at = ((x - w.at.0 - a[0]).clamp(0, a[2]), (y - w.at.1 - a[1]).clamp(0, a[3]));
+        let at = ((at.0 - w.at.0 - a[0]).clamp(0, a[2]), (at.1 - w.at.1 - a[1]).clamp(0, a[3]));
         Some(Drop::Into(w.item, at))
     }
 

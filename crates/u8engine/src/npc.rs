@@ -25,11 +25,13 @@ pub struct Walk {
     dir: usize,
     ticks: u32,
     replans: u32,
+    /// The walker's failed actions when it began its last step (one more: that step failed).
+    fails: u32,
 }
 
 impl Walk {
     pub fn new(pid: Pid, actor: ObjId, to: (i32, i32, i32), range: i32) -> Self {
-        Self { pid, actor, to, range, route: None, next: 0, dir: 0, ticks: 0, replans: 0 }
+        Self { pid, actor, to, range, route: None, next: 0, dir: 0, ticks: 0, replans: 0, fails: 0 }
     }
 
     /// Which way it's walking.
@@ -66,6 +68,12 @@ impl Walk {
             return Some(false);
         }
         let act = Self::action(gd, world, self.actor);
+        if self.route.is_some() && world.fails(self.actor) != self.fails {
+            // The last step ran into something on the way (ANIMPRIM.C fails it): plan again.
+            if let r @ Some(_) = self.replan(gd, world) {
+                return r;
+            }
+        }
         if self.route.is_none() {
             // After a step wouldn't go, plan round people too.
             let goal = (self.to.0, self.to.1);
@@ -79,23 +87,25 @@ impl Walk {
         }
         let Some(&s) = self.route.as_ref()?.get(self.next) else {
             // Steps all taken but not there (they came out other than planned): plan again.
-            if self.replans >= REPLANS {
-                self.stand(gd, world);
-                return Some(false);
-            }
-            (self.replans, self.route) = (self.replans + 1, None);
-            return None;
+            return self.replan(gd, world);
         };
         if world.walk_fits(gd, self.actor, act, s.dir, s.frames).is_some() {
             self.dir = s.dir;
+            self.fails = world.fails(self.actor);
             world.play_part(gd, self.actor, act, s.dir, s.frames);
             self.next += 1;
-        } else if self.replans >= REPLANS {
+            return None;
+        }
+        self.replan(gd, world)
+    }
+
+    /// Plan again next (round people too), or give up after [`REPLANS`]: Some(false).
+    fn replan(&mut self, gd: &GameData, world: &mut World) -> Option<bool> {
+        if self.replans >= REPLANS {
             self.stand(gd, world);
             return Some(false);
-        } else {
-            (self.replans, self.route) = (self.replans + 1, None);
         }
+        (self.replans, self.route) = (self.replans + 1, None);
         None
     }
 

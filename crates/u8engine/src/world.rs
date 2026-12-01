@@ -248,6 +248,12 @@ pub struct World {
     pub(crate) calls: Vec<(ObjId, usize)>,
     /// Actors whose action ended with them gone (see [`World::stop_acting`]'s note_destroys).
     pub(crate) gone: Vec<ObjId>,
+    /// Processes waiting on actions that failed, to end now (ANIMPRIM.C fail).
+    pub(crate) failed: Vec<crate::usecode::Pid>,
+    /// How many actions each actor has had fail (a walker plans again after one).
+    fails: HashMap<ObjId, u32>,
+    /// Who an action left unsupported, to fall.
+    aloft: Vec<ObjId>,
     /// The Avatar has been on this map (else it's only been built: to find a teleport's
     /// destination, or for scripts moving people about on it).
     pub(crate) entered: bool,
@@ -333,6 +339,9 @@ impl World {
             sounds: vec![],
             calls: vec![],
             gone: vec![],
+            failed: vec![],
+            fails: HashMap::new(),
+            aloft: vec![],
             entered: false,
             lag: None,
             ethereal: vec![],

@@ -831,3 +831,189 @@ fn a_fighter_left_behind_gives_up_on_the_hour() {
     run(&mut g, 2);
     assert!(!g.world.in_combat(2), "left behind, he gives up on the hour");
 }
+
+/// The mage (NPC 32) brought home by his schedule: save 2, the Avatar outside his door on map
+/// 41, the clock a minute before the hour (as measured in DOS, claude/mage-walk.md).
+fn the_mage_at_home() -> Option<Game> {
+    let mut g = saved(2)?;
+    g.put_avatar(41, (20170, 6800, 48));
+    g.set_minutes(3119);
+    let home =
+        |g: &Game| g.world.get(MAGE).is_some_and(|m| (m.x, m.y, m.z) == (19265, 6411, 48)) && !g.world.is_void(MAGE);
+    (0..1500).find(|_| {
+        g.update(1.0 / 30.0, &Input::default());
+        home(&g)
+    })?;
+    Some(g)
+}
+
+const MAGE: u16 = 32;
+
+/// doAnim(action, dir) on the mage: its process.
+fn mage_does(g: &mut Game, action: usize, dir: u16) -> u32 {
+    let mut args = (0x8000_0000u32 | MAGE as u32).to_le_bytes().to_vec();
+    args.extend([action as u16, dir, 0, 0].iter().flat_map(|v| v.to_le_bytes()));
+    g.call_intrinsic(0x9F, &args)
+}
+
+/// The mage stopped from going about his routine (once the fast area has taken him in, which
+/// starts it), and put at `at`, his first step next.
+fn mage_held_at(g: &mut Game, at: (i32, i32, i32)) {
+    (0..10).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
+    let a: Vec<u8> = [MAGE, 6].iter().flat_map(|v| v.to_le_bytes()).collect();
+    g.call_intrinsic(0xCB, &a); // resetRef(mage, any)
+    g.world.stop_acting(&g.data, MAGE);
+    let mut m = g.world.get(MAGE).unwrap();
+    (m.x, m.y, m.z) = at;
+    g.world.set(&g.data, MAGE, m);
+    g.world.set_first_step(MAGE, true);
+}
+
+/// (x, y, z, sprite) of the mage, and whether the doAnim's process still runs.
+type Seen = ((i32, i32, i32, u32), bool);
+
+/// The mage as [`Seen`] when an action begins, then after each of `n` ticks.
+fn mage_track(g: &mut Game, pid: u32, n: usize) -> Vec<Seen> {
+    let now = |g: &mut Game| {
+        let m = g.world.get(MAGE).unwrap();
+        ((m.x, m.y, m.z, m.frame), pid != 0 && g.vm().unwrap().alive(pid as u16))
+    };
+    let mut v = vec![now(g)];
+    for _ in 0..n {
+        g.update(1.0 / 30.0, &Input::default());
+        v.push(now(g));
+    }
+    v
+}
+
+/// A blocked step ends the walk, as in DOS (ANIMPRIM.C process: a frame whose move hits
+/// something fails the action; its frame isn't shown, the feet aren't switched, he stands, and
+/// the script waiting on the doAnim goes on). The mage walking west into his wall, then north-
+/// east, then east (measured in DOS).
+#[test]
+#[ignore]
+fn a_blocked_step_ends_the_walk() {
+    use u8data::anim::action::{STAND, WALK};
+    let Some(mut g) = the_mage_at_home() else { return };
+    mage_held_at(&mut g, (19265, 6347, 48));
+    let spot = |v: &[Seen], k: usize| v[k].0;
+    // a. A whole step west.
+    let pid = mage_does(&mut g, WALK, 6);
+    let v = mage_track(&mut g, pid, 12);
+    let at = [(19225, 15), (19217, 16), (19209, 17), (19185, 18)];
+    for (k, &(x, f)) in at.iter().enumerate() {
+        assert_eq!(spot(&v, 3 * k), (x, 6347, 48, f), "step west, frame {k}");
+    }
+    assert!(v[11].1 && !v[12].1, "the walk takes 12 ticks: {v:?}");
+    // b. The next: one frame, then the wall.
+    let pid = mage_does(&mut g, WALK, 6);
+    let v = mage_track(&mut g, pid, 3);
+    assert_eq!(spot(&v, 0), (19169, 6347, 48, 19));
+    assert!(v[2].1 && !v[3].1, "the walk fails on its second frame: {v:?}");
+    assert_eq!(spot(&v, 3), (19169, 6347, 48, 57), "standing where he stopped");
+    // c. North-east: the feet weren't switched, so the same half again; one frame, then blocked.
+    let pid = mage_does(&mut g, STAND, 1);
+    mage_track(&mut g, pid, 10);
+    let pid = mage_does(&mut g, WALK, 1);
+    let v = mage_track(&mut g, pid, 3);
+    assert_eq!(spot(&v, 0), (19181, 6335, 48, 29));
+    assert!(v[2].1 && !v[3].1, "fails: {v:?}");
+    assert_eq!(spot(&v, 3), (19181, 6335, 48, 60));
+    // d. East: still that half, all of it.
+    let pid = mage_does(&mut g, STAND, 2);
+    mage_track(&mut g, pid, 10);
+    let pid = mage_does(&mut g, WALK, 2);
+    let v = mage_track(&mut g, pid, 12);
+    let at = [(19205, 39), (19229, 40), (19245, 41), (19277, 42)];
+    for (k, &(x, f)) in at.iter().enumerate() {
+        assert_eq!(spot(&v, 3 * k), (x, 6335, 48, f), "step east, frame {k}");
+    }
+    assert!(v[11].1 && !v[12].1, "ends normally: {v:?}");
+}
+
+/// A step blocked on its very first frame: nothing of it shows, he stands, and the doAnim's
+/// process is over at once; the same foot leads next time.
+#[test]
+#[ignore]
+fn a_step_blocked_at_once_never_starts() {
+    use u8data::anim::action::WALK;
+    let Some(mut g) = the_mage_at_home() else { return };
+    mage_held_at(&mut g, (19225, 6371, 48));
+    let pid = mage_does(&mut g, WALK, 0);
+    let v = mage_track(&mut g, pid, 0);
+    assert_eq!(v[0], ((19225, 6371, 48, 57), false), "unmoved, standing, the process over");
+    assert!(g.world.first_step(MAGE), "the first step still next");
+}
+
+/// Followed about his house for 13000 ticks, the mage never shows a step of his walk without
+/// taking it (608 such frames before blocked steps ended the walk; none in DOS).
+#[test]
+#[ignore]
+fn the_mage_never_walks_on_the_spot() {
+    use u8data::anim::action::WALK;
+    let Some(mut g) = the_mage_at_home() else { return };
+    let (mut last, mut moved, mut still) = (g.world.get(MAGE).unwrap(), 0, 0);
+    for _ in 0..13000 {
+        g.update(1.0 / 30.0, &Input::default());
+        let m = g.world.get(MAGE).unwrap();
+        if m.frame != last.frame && g.world.acting(MAGE).is_some_and(|a| a.0 == WALK) {
+            match (m.x, m.y, m.z) == (last.x, last.y, last.z) {
+                true => still += 1,
+                false => moved += 1,
+            }
+        }
+        last = m;
+    }
+    assert!(moved > 300, "he walks about: {moved} frames");
+    assert_eq!(still, 0, "walk frames shown on the spot ({moved} moved)");
+}
+
+/// The game held in GAMEDAT (no save slot) is opened as a save is: its people stay where it put
+/// them until the hour turns (ITEMCACH.C load starts no scheduler; GAMETIME.C does, each hour).
+#[test]
+#[ignore]
+#[cfg(unix)] // (links the data in)
+fn the_gamedat_game_keeps_its_people_till_the_hour() {
+    let Some(dir) = std::env::var_os("U8_DATA").map(PathBuf::from) else { return };
+    let root = std::env::temp_dir().join(format!("u8-gamedat-{}", std::process::id()));
+    // (Map, place: as the game would save him, from whichever map.)
+    let mage = |g: &Game| {
+        let gd = GameData::load_save(&dir, Some(&g.snapshot())).unwrap();
+        u8data::map::load_actor(gd.itemcach.as_ref().unwrap(), MAGE as usize).map(|(m, i)| (m, i.x, i.y, i.z))
+    };
+    for before_the_hour in [false, true] {
+        let Some(mut g) = saved(2) else { return };
+        g.put_avatar(41, (20170, 6800, 48));
+        if before_the_hour {
+            g.set_minutes(3119);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("GAMEDAT")).unwrap();
+        for d in ["STATIC", "USECODE", "SOUND", "U8.EXE"] {
+            if let Ok(p) = u8data::find_file(&dir, d) {
+                std::os::unix::fs::symlink(p, root.join(d)).unwrap();
+            }
+        }
+        for (name, d) in g.snapshot().files.iter().filter(|f| f.0 != u8data::save::EXTRA) {
+            std::fs::write(root.join("GAMEDAT").join(name), d).unwrap();
+        }
+        let mut g = Game::open(&root, None, None).unwrap();
+        assert_eq!(g.map(), 41);
+        match before_the_hour {
+            false => {
+                (0..2700).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
+                assert_eq!(mage(&g), Some((12, 19755, 18559, 56)), "still where the game had him");
+            }
+            true => {
+                let here = |g: &Game| g.world.get(MAGE).is_some_and(|_| !g.world.is_void(MAGE));
+                let home = (0..900).find(|_| {
+                    g.update(1.0 / 30.0, &Input::default());
+                    here(&g)
+                });
+                assert_eq!(g.minutes(), 3120, "not before the hour (04:00): {home:?}");
+                assert_eq!(mage(&g), Some((41, 19265, 6411, 48)), "home when the hour turns");
+            }
+        }
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}

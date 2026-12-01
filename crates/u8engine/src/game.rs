@@ -207,8 +207,10 @@ impl Game {
         let scripts = Scripts::load(root, &gd).map_err(|e| eprintln!("scripts disabled: {e}")).ok();
         let mut g = Self::new(gd, scripts, map)?;
         // A saved game's people are where its last hourly schedule left them: theirs runs again
-        // when the hour turns (as the original's scheduler does), not straight away.
-        if slot.is_some() {
+        // when the hour turns (as the original's scheduler does), not straight away. The game in
+        // GAMEDAT too (ITEMCACH.C load starts no scheduler; GAMETIME.C does, each hour). (A new
+        // game's run at once is as it was: not checked against DOS.)
+        if !fresh {
             let hour = Some(g.minutes() / 60);
             g.scheduled = hour;
         }
@@ -397,6 +399,9 @@ impl Game {
         self.shake.step(self.scripts.as_ref().map_or(0, |s| s.vm.quake));
         for id in self.world.tick_acting(&self.data) {
             self.fall(id);
+        }
+        for pid in std::mem::take(&mut self.world.failed) {
+            _ = self.vm().map(|vm| vm.finish(pid, 0));
         }
         self.anim_calls();
         for id in std::mem::take(&mut self.world.gone) {

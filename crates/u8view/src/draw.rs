@@ -51,6 +51,13 @@ fn speech_anchor(world: &u8engine::world::World, id: ObjId) -> Option<((i32, i32
 /// `k` of them a screen pixel) for a view `o` game pixels into it: to the whole screen pixel,
 /// since a view a fraction of one off blurs the frame's pixels between two, and as it moves
 /// they pulse soft and sharp.
+/// Where a carried thing's outline origin `at` (game pixels, to a fraction) falls on a canvas of
+/// `ss` pixels a game pixel whose top-left is game pixel `o`: to the canvas's own pixel.
+pub(crate) fn ghost_px((x, y): (f64, f64), o: (i32, i32), ss: u32) -> (i32, i32) {
+    let s = ss as f64;
+    (((x - o.0 as f64) * s).round() as i32, ((y - o.1 as f64) * s).round() as i32)
+}
+
 fn snap(o: f32, fs: f32, k: f32) -> f32 {
     (o * fs / k).round() * k
 }
@@ -111,14 +118,17 @@ impl App {
     /// The world frame's and the overlay's pixels per game pixel, the sprite caches made to
     /// match. (Pages to read and the settings are drawn at the window's resolution, so their
     /// type is crisp.)
-    fn set_scales(&mut self) -> (u32, u32) {
+    pub(super) fn set_scales(&mut self) -> (u32, u32) {
         let xbrz = self.view.mode == Mode::XbrzSprites;
         let world_ss = self.world_ss();
         let world_xbrz = xbrz && world_ss > 1;
         let reading = self.ui.as_ref().is_some_and(|u| u.reading()) || self.panel.is_some();
         // (Speech in the readable type is set at the screen's resolution too.)
         let typed = self.ui.as_ref().is_some_and(|u| u.typed());
-        let ui_ss = if xbrz || reading || typed { self.view.scale } else { 1 };
+        // (And while something's carried: its outline glides with the pointer, finer than a
+        // game pixel.)
+        let carrying = self.item_drag.is_some();
+        let ui_ss = if xbrz || reading || typed || carrying { self.view.scale } else { 1 };
         let up = |smooth: bool| -> u8render::Upscaler {
             if smooth {
                 Box::new(upscale::xbrz)
@@ -150,16 +160,15 @@ impl App {
         self.painter.draw(&self.game.data, &mut self.game.world, &mut self.cache, cam, &mut canvas, self.view.opts);
         // Where the carried thing would go: its outline (drawn see-through, as the original
         // draws its copy flagged unseen: DLITEM.C).
-        if let (Some(controls::Ghost::Map((x, y, z))), Some(it)) =
+        if let (Some(controls::Ghost::Map(at)), Some(it)) =
             (self.drag_ghost, self.item_drag.and_then(|id| self.game.world.get(id)))
         {
-            let (gd, s) = (&self.game.data, world_ss as i32);
+            let gd = &self.game.data;
             if let Some(sp) =
                 self.cache.get(gd, it.shape, it.frame, it.flags & u8engine::world::item_flag::FLIPPED != 0)
             {
-                let (px, py) = u8render::project(x, y, z);
-                let (px, py) = ((px - cam.0) * s - sp.xoff, (py - cam.1) * s - sp.yoff);
-                canvas.recolour(&sp, px, py, |c| gd.xform.unseen(&gd.palette, c));
+                let (px, py) = ghost_px(at, cam, world_ss);
+                canvas.recolour(&sp, px - sp.xoff, py - sp.yoff, |c| gd.xform.unseen(&gd.palette, c));
             }
         }
         // Over it, at the interface's size (in a buffer of its own while the rest of `self` draws).
@@ -188,14 +197,14 @@ impl App {
     fn draw_overlay(&mut self, canvas: &mut Canvas, ui_ss: u32, (vw, vh): (u32, u32)) {
         let (mouse, buttons_up) = (self.mouse_game(), self.touch_buttons_up());
         self.draw_windows(canvas, ui_ss);
-        if let (Some(controls::Ghost::Window), Some(it)) =
+        if let (Some(controls::Ghost::Window(at)), Some(it)) =
             (self.drag_ghost, self.item_drag.and_then(|id| self.game.world.get(id)))
         {
-            // Where the carried thing would go in a window: its outline there, under the pointer.
+            // Where the carried thing would go in a window: its outline there.
             let (gd, flip) = (&self.game.data, it.flags & u8engine::world::item_flag::FLIPPED != 0);
             if let Some(sp) = self.ui_cache.get(gd, it.shape, it.frame, flip) {
-                let (x, y) = (mouse.0 * ui_ss as i32 - sp.xoff, mouse.1 * ui_ss as i32 - sp.yoff);
-                canvas.recolour(&sp, x, y, |c| gd.xform.unseen(&gd.palette, c));
+                let (x, y) = ghost_px(at, (0, 0), ui_ss);
+                canvas.recolour(&sp, x - sp.xoff, y - sp.yoff, |c| gd.xform.unseen(&gd.palette, c));
             }
         }
         self.draw_speech(canvas, ui_ss, (vw, vh));

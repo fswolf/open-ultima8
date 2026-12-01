@@ -173,12 +173,14 @@ pub trait Host {
             self.set_item(id, it);
         }
     }
-    /// Play an actor animation; returns how many ticks it takes.
     /// Stop what an actor is acting out, where it is.
     fn stop_acting(&mut self, _id: ObjId) {}
+    /// Play an actor animation; returns how many ticks it takes (0: it failed at once).
     fn play(&mut self, _id: ObjId, _action: usize, _dir: usize) -> Option<u32> {
         None
     }
+    /// Process `pid` waits on what an actor is acting out, and ends if that fails.
+    fn wait_on_acting(&mut self, _id: ObjId, _pid: crate::usecode::Pid) {}
 }
 
 /// Where the top of the ethereal stack goes.
@@ -464,6 +466,9 @@ impl Host for WorldHost<'_> {
     }
     fn play(&mut self, id: ObjId, action: usize, dir: usize) -> Option<u32> {
         self.world.play(self.data, id, action, dir)
+    }
+    fn wait_on_acting(&mut self, id: ObjId, pid: crate::usecode::Pid) {
+        self.world.wait_on_acting(id, pid);
     }
     fn dir(&self, id: ObjId) -> u8 {
         self.world.facing(self.data, id).unwrap_or(4) as u8

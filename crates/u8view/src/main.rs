@@ -206,6 +206,8 @@ struct App {
     /// The item under the mouse when the left button went down, and the item being carried by
     /// the mouse once that press became a drag.
     press_item: Option<ObjId>,
+    /// Where on it the pointer was when pressed (game pixels from its origin): carried so.
+    grab: (f64, f64),
     item_drag: Option<ObjId>,
     /// While dragging, where it would go (its outline there) and the pointer saying it'd be
     /// thrown or won't go (see `drag_preview`).
@@ -345,6 +347,7 @@ impl App {
             stats_seen: None,
             last_win_click: None,
             press_item: None,
+            grab: (0.0, 0.0),
             item_drag: None,
             drag_ghost: None,
             drag_cursor: None,

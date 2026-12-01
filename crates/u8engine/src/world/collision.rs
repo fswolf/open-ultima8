@@ -330,7 +330,7 @@ impl World {
     }
 
     /// Where a frame of an animation takes `id` from `from` facing `dir`, as playing it does
-    /// (`act_move`): a frame on the ground walks (climbing and dropping), one off it moves
+    /// (`frame_to`): a frame on the ground walks (climbing and dropping), one off it moves
     /// through the air (a skull, a ghost's float). None if it won't go.
     pub fn frame_step(
         &self,
