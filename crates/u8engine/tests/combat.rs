@@ -821,3 +821,36 @@ fn bone_crusher_cracks_and_slayer_brings_lightning() {
     assert!(g.stats.get(m).unwrap().dead, "the blow killed her");
     assert!(thunder(&s) && lit, "thunder and lightning");
 }
+
+/// Khumash-Gor's ghost (TOMB's hatch makes a ghost, 411, by his throne on map 54) beaten: its
+/// death animation ends with it gone (ANIM.DAT's destroy flag, ANIMPRIM.C), and what it held,
+/// the scimitar its death gives it there (ANIMCALL.C deathAnimCall) with the rest, is left on
+/// the ground where it was, kept as the original keeps it.
+#[test]
+#[ignore]
+fn khumash_gors_ghost_vanishes_leaving_his_things() {
+    use u8engine::combat::dmg;
+    let Some(mut g) = saved(1) else { return };
+    g.put_avatar(54, (10500, 2782, 8));
+    g.stats.get_mut(AVATAR).unwrap().hp = 200;
+    let egg = 18005;
+    assert!(g.world.get(egg).is_some_and(|e| e.shape == 73 && e.quality == 6), "TOMB's egg");
+    assert!(g.trigger(egg, u8engine::usecode::event::HATCH));
+    play(&mut g, 12); // (his words)
+    let ghost = (2..256).find(|&id| g.world.get(id).is_some_and(|i| i.shape == 411)).expect("the ghost");
+    let s = g.stats.get_mut(ghost).unwrap();
+    (s.hp, s.immortal) = (1, false);
+    g.receive_hit(ghost, AVATAR, 2, 50, dmg::MAGIC);
+    assert!(g.stats.get(ghost).unwrap().dead);
+    let at = g.world.get(ghost).unwrap();
+    let held = g.world.contents(ghost);
+    assert!(held.iter().any(|&i| g.world.get(i).is_some_and(|t| t.shape == 821)), "the scimitar");
+    (0..60).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
+    assert!(g.world.is_void(ghost), "gone once it's done dying");
+    for &i in &held {
+        let t = g.world.get(i).unwrap();
+        assert!(g.world.container(i).is_none() && (t.x, t.y, t.z) == (at.x, at.y, at.z), "{t:?} where it was");
+    }
+    let sword = held.into_iter().find(|&i| g.world.get(i).is_some_and(|t| t.shape == 821)).unwrap();
+    assert_eq!(g.world.get(sword).unwrap().flags & u8engine::world::item_flag::DISPOSABLE, 0, "kept");
+}

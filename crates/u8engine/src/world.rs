@@ -71,6 +71,8 @@ pub struct Traits {
     pub anim: bool,
     /// Square footprint of at least a floor tile.
     pub bigsq: bool,
+    /// Drawn over what it overlaps when the two aren't clearly apart ([`flag::OVER`]).
+    pub over: bool,
     /// Editor-only marker, never shown in game.
     pub editor: bool,
     /// An NPC (or the Avatar).
@@ -142,6 +144,7 @@ impl Entry {
                 trans: si.has(flag::TRANSL),
                 anim,
                 bigsq: dx == dy && dx >= 128,
+                over: si.has(flag::OVER),
                 editor: si.has(flag::EDITOR),
                 actor: it.npc != 0,
                 family: si.family,
@@ -243,6 +246,8 @@ pub struct World {
     sounds: Vec<(u16, ObjId, Option<bool>)>,
     /// Special frames of creatures that do something on them (ANIMCALL.C): who, in what action.
     pub(crate) calls: Vec<(ObjId, usize)>,
+    /// Actors whose action ended with them gone (see [`World::stop_acting`]'s note_destroys).
+    pub(crate) gone: Vec<ObjId>,
     /// The Avatar has been on this map (else it's only been built: to find a teleport's
     /// destination, or for scripts moving people about on it).
     pub(crate) entered: bool,
@@ -327,6 +332,7 @@ impl World {
             acting: vec![],
             sounds: vec![],
             calls: vec![],
+            gone: vec![],
             entered: false,
             lag: None,
             ethereal: vec![],

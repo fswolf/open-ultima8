@@ -120,8 +120,8 @@ pub enum Request {
     /// Actor::teleport of the Avatar to another map: there at `at`. The script that asked, `by`,
     /// waits (on `pid`) and carries on there, as the one process the map change spares.
     AvatarTo { map: u16, at: (i32, i32, i32), by: crate::usecode::Pid, pid: crate::usecode::Pid },
-    /// TonysBalls(_, _, x, y, z): a fireball there, after the Avatar.
-    Fireball((i32, i32, i32)),
+    /// TonysBalls(type, variety, x, y, z): a ball of that type near there, after the Avatar.
+    Fireball { kind: u32, variety: u16, at: (i32, i32, i32) },
     /// castGrantPeace: the Avatar casts Grant Peace (the game asks for a target).
     GrantPeace,
     /// A script moved `id` and its contact events ran: what it touches now is its footing.

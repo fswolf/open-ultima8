@@ -437,6 +437,9 @@ impl Game {
             s.dead = true;
             s.hp = 0;
         }
+        // Every process of theirs ends (ITEM.C receiveHit, killAllButDeathAnim): a sorcerer's
+        // spell combat (SPELCMBT) with the rest. What they act out is replaced by the fall below.
+        self.end_procs(id);
         self.stop_walking(id);
         self.world.set_in_combat(id, false);
         self.world.set_overlay(id, None);

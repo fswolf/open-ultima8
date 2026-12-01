@@ -69,6 +69,9 @@ pub fn two_step(flags: u16) -> bool {
 /// ANIM.DAT action flags (ScummVM's AnimAction).
 const TWO_STEP: u16 = 0x0001;
 const LOOPING: u16 = 0x0004;
+/// The actor is gone once the action ends (ASTREAM.H destroyActor): the deaths of ghosts, skulls,
+/// air servants, changelings and shapes 81 and 808.
+const DESTROYS: u16 = 0x8000;
 
 /// Whom someone in combat is after: `now`, and `fixed` — the first one a script (or a blow)
 /// named, whom they go back to while still about (0: anyone hostile).
@@ -374,6 +377,7 @@ impl World {
                 if let Some((action, dir)) = a.then {
                     next.push((a.id, action, dir));
                 }
+                self.note_destroys(gd, a.id, a.action);
                 // (Only a step on the ground can leave him unsupported: ANIMPRIM.C checks gravity
                 // for such frames alone, so a ghost or a skull floats on.)
                 let it = self.get(a.id);
@@ -418,8 +422,18 @@ impl World {
     /// begun this tick is undone, never having shown.
     pub fn stop_acting(&mut self, gd: &GameData, id: ObjId) {
         let Some(i) = self.acting.iter().position(|a| a.id == id) else { return };
-        if let Some(it) = self.acting.remove(i).before.filter(|_| self.get(id).is_some()) {
+        let a = self.acting.remove(i);
+        self.note_destroys(gd, id, a.action); // (stopped, as ended: ANIMPRIM.C fail)
+        if let Some(it) = a.before.filter(|_| self.get(id).is_some()) {
             self.set(gd, id, it);
+        }
+    }
+
+    /// An action of `id`'s that ends with it gone (ANIMPRIM.C pop and fail): noted for the game.
+    fn note_destroys(&mut self, gd: &GameData, id: ObjId, action: usize) {
+        let shape = self.get(id).map_or(0, |it| it.shape);
+        if id != super::AVATAR && gd.anims.get(shape, action).is_some_and(|a| a.flags & DESTROYS != 0) {
+            self.gone.push(id);
         }
     }
 

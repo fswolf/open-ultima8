@@ -169,6 +169,20 @@ impl Game {
         self.stop_walking(id);
     }
 
+    /// `id` is destroyed (ITEM.C destroy, ITEMCACH.C destroy): what it held is left where it
+    /// stood, its processes end and its NPC slot is free (put away, as a hatched creature).
+    pub(crate) fn vanish(&mut self, id: ObjId) {
+        let Some(it) = self.world.get(id).filter(|_| !self.world.is_void(id)) else { return };
+        for c in self.world.contents(id) {
+            self.world.move_to_map(&self.data, c, (it.x, it.y, it.z));
+        }
+        self.put_away(id);
+        if let Some(mut it) = self.world.get(id) {
+            it.flags |= PARKED;
+            self.world.set(&self.data, id, it);
+        }
+    }
+
     /// End every process running for `id`.
     pub(crate) fn end_procs(&mut self, id: ObjId) {
         if let Some(s) = &mut self.scripts {
@@ -293,7 +307,15 @@ impl Game {
                 } else {
                     for _ in 0..n {
                         let f = frames[self.world.roll(frames.len() as u32) as usize];
-                        self.loot_item(id, shape, f, 0);
+                        let thing = self.loot_item(id, shape, f, 0);
+                        if map != 0 {
+                            // (A place's own treasure is made plainly, not as loot: ANIMCALL.C's
+                            // Khumash-Gor scimitar stays when left.)
+                            if let Some(mut t) = self.world.get(thing) {
+                                t.flags &= !item_flag::DISPOSABLE;
+                                self.world.set(&self.data, thing, t);
+                            }
+                        }
                     }
                 }
             }

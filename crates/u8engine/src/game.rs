@@ -399,6 +399,9 @@ impl Game {
             self.fall(id);
         }
         self.anim_calls();
+        for id in std::mem::take(&mut self.world.gone) {
+            self.vanish(id);
+        }
         for id in self.world.animate(&self.data, self.tick) {
             if self.fast.contains(&self.world, id) {
                 self.trigger(id, event::ANIM);

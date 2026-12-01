@@ -181,3 +181,55 @@ fn the_shout_comes_once() {
     back.load_map(41);
     assert_eq!(shouts(&play(&mut back, 3)), 0, "nor on coming back");
 }
+
+/// A sorcerer killed casts no more: dying ends all his processes but his acting (ITEM.C
+/// receiveHit, killAllButDeathAnim), his spell combat (SPELCMBT, type 0x238) with them. Tester:
+/// "the deceased Bane" went on casting.
+#[test]
+#[ignore]
+fn a_dead_sorcerer_casts_no_more() {
+    const BANE: u16 = 29;
+    let Some(mut g) = beside(12, BANE) else { return };
+    let mine = |g: &mut Game| g.vm().unwrap().describe().iter().filter(|d| d.contains("item 29 ")).count();
+    g.receive_hit(BANE, AVATAR, 0, 1, dmg::NORMAL);
+    play(&mut g, 3);
+    assert!(g.vm().unwrap().describe().iter().any(|d| d.contains("item 29 type 0x238")), "casting");
+    let s = g.stats.get_mut(BANE).unwrap();
+    (s.hp, s.immortal, s.invincible, s.withstand_death) = (1, false, false, false);
+    g.receive_hit(BANE, AVATAR, 50, 1, dmg::NORMAL);
+    assert!(g.stats.get(BANE).unwrap().dead);
+    assert_eq!(mine(&mut g), 0, "his processes end as he dies");
+    play(&mut g, 10);
+    assert_eq!(mine(&mut g), 0, "and nothing of his starts again");
+}
+
+/// An unseen Avatar (Fade from Sight's 0x10) isn't followed: a guard set on him from across the
+/// room wanders where he is instead of closing in (COMBATBR.C: only ghosts and their skulls go
+/// after the unseen); seen again, he comes. Tester: "they are able to get you if you are
+/// invisible".
+#[test]
+#[ignore]
+fn the_unseen_avatar_isnt_followed() {
+    use u8engine::world::item_flag::INVISIBLE;
+    let Some(mut g) = beside(41, 65) else { return };
+    // (Across the room from him.)
+    let n = g.world.get(65).unwrap();
+    let off = [(320, 0), (0, 320), (-320, 0), (0, -320), (256, 256), (-256, 256), (256, -256), (-256, -256)];
+    let at = off.iter().map(|(dx, dy)| (n.x + dx, n.y + dy, n.z)).find(|&p| g.world.fits(&g.data, AVATAR, p));
+    g.put_avatar(41, at.expect("room across from him"));
+    let a = g.world.get(AVATAR).unwrap();
+    let gap = |g: &Game| {
+        let (a, n) = (g.world.get(AVATAR).unwrap(), g.world.get(65).unwrap());
+        (a.x - n.x).abs().max((a.y - n.y).abs())
+    };
+    g.world.set(&g.data, AVATAR, u8data::map::Item { flags: a.flags | INVISIBLE, ..a });
+    g.receive_hit(65, AVATAR, 0, 1, dmg::NORMAL);
+    let (from, mut nearest) = (gap(&g), i32::MAX);
+    play_with(&mut g, 8, |g| nearest = nearest.min(gap(g)));
+    assert!(g.world.in_combat(65), "still after him");
+    assert!(nearest + 64 >= from, "not followed: {from} to {nearest}");
+    let a = g.world.get(AVATAR).unwrap();
+    g.world.set(&g.data, AVATAR, u8data::map::Item { flags: a.flags & !INVISIBLE, ..a });
+    play_with(&mut g, 8, |g| nearest = nearest.min(gap(g)));
+    assert!(nearest < from - 64, "seen, he comes: {from} to {nearest}");
+}

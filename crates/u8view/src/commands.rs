@@ -96,6 +96,7 @@ impl App {
                 self.close_windows(); // the original's "close all displays"
             }
             Command::Backpack => self.open_backpack(),
+            Command::Paperdoll if self.game.in_stasis() => {} // (WORLD.C: not while a script holds him)
             Command::Paperdoll => {
                 self.game.trigger(AVATAR, event::USE); // the Avatar's script opens its paperdoll
             }

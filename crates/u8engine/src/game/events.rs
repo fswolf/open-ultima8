@@ -93,7 +93,7 @@ impl Game {
                 Request::Hit { target, by, dir, damage, kind } => self.receive_hit(target, by, dir, damage, kind),
                 Request::SetDead(id, dead) => _ = self.stats.get_mut(id).map(|s| s.dead = dead),
                 Request::GrantPeace => self.cast_grant_peace(),
-                Request::Fireball(at) => self.tonys_ball(at),
+                Request::Fireball { kind, variety, at } => self.tonys_ball(kind, variety, at),
                 Request::Moved(id) => self.note_footing(id),
                 Request::Hatch(egg) => _ = self.hatch_monster(egg),
                 Request::Grow(stat, n) => self.grow(stat, n),

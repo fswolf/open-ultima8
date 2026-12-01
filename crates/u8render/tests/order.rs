@@ -67,3 +67,34 @@ fn the_unseen_avatar_recolours_what_is_behind_him() {
     let order = Painter::new().order(&gd, &mut world, [ox - 40, oy - 80, 80, 100], opts);
     assert!(!order.contains(&other), "others flagged unseen aren't drawn");
 }
+
+/// Map 12: Gorgrond's pentagram (shape 124 frame 4, flagged to go over: TYPEFLAG byte 5 bit
+/// 0x40) lies on his floor at the floor's own height; DOS draws it over the floor tiles
+/// (DLASM.ASM DL_ItemNode::compare). The fire burning in the house to the north stays under its
+/// roof, as in DOS.
+#[test]
+#[ignore] // needs U8 data
+fn gorgronds_pentagram_lies_over_his_floor() {
+    let Ok(dir) = std::env::var("U8_DATA") else { return };
+    let gd = u8data::GameData::load_fixed(std::path::Path::new(&dir)).unwrap();
+    let mut world = u8engine::world::World::build(&gd, 12);
+    let find = |w: &u8engine::world::World, s, x, y| {
+        w.objects().find(|&id| w.get(id).is_some_and(|it| (it.shape, it.x, it.y) == (s, x, y))).unwrap()
+    };
+    let pent = find(&world, 124, 18783, 20543);
+    let (sx, sy) = project(18783, 20543, 56);
+    let order = Painter::new().order(&gd, &mut world, [sx - 120, sy - 70, 120, 70], DrawOpts::default());
+    let at = |id| order.iter().position(|&o| o == id).unwrap();
+    // (The floor tiles, 128 square, whose boxes meet the pentagram's, 288 square.)
+    let under = |it: u8data::map::Item| {
+        it.shape == 349 && it.x > 18783 - 288 && it.x - 128 < 18783 && it.y > 20543 - 288 && it.y - 128 < 20543
+    };
+    let floors: Vec<_> = order.iter().filter(|&&id| world.get(id).is_some_and(under)).collect();
+    assert!(!floors.is_empty());
+    assert!(floors.iter().all(|&&f| at(f) < at(pent)), "the pentagram over every floor tile under it");
+    let (fire, roof) = (find(&world, 400, 16703, 16063), find(&world, 412, 16767, 16127));
+    let (sx, sy) = project(16703, 16063, 96);
+    let order = Painter::new().order(&gd, &mut world, [sx - 60, sy - 60, 120, 120], DrawOpts::default());
+    let at = |id| order.iter().position(|&o| o == id).unwrap();
+    assert!(at(fire) < at(roof), "the fire under the roof");
+}

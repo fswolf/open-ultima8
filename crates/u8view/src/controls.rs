@@ -54,8 +54,9 @@ impl App {
     }
 
     /// Single click: look at the item under the mouse; double click: use it (doors, talking…).
-    /// With the Avatar held still by a script, things in the world aren't looked at or used
-    /// (WORLD.C): a click only moves speech on (Beren's sentence can't be talked out of).
+    /// With the Avatar held still by a script, nothing is looked at or used, in the world or in
+    /// a window (WORLD.C, CONTGUMP.C): a click only moves speech on (Beren's sentence can't be
+    /// talked or recalled out of).
     pub(super) fn click(&mut self) {
         let ((gx, gy), (wx, wy), opts) = (self.mouse_game(), self.mouse_world(), self.view.opts);
         let stasis = self.game.in_stasis();
@@ -66,10 +67,10 @@ impl App {
         }
         let in_window = self.art.as_ref().and_then(|a| self.windows.hit(&self.game.data, a, &self.game.world, gx, gy));
         let picked = match in_window {
-            Some(gumps::Hit::Item(id)) => Some(id),
+            Some(gumps::Hit::Item(id)) if !stasis => Some(id),
             Some(gumps::Hit::Window(_) | gumps::Hit::Gauge) => return,
-            None if stasis => None,
-            None => self.painter.pick(&self.game.data, &mut self.game.world, wx, wy, opts),
+            _ if stasis => None,
+            _ => self.painter.pick(&self.game.data, &mut self.game.world, wx, wy, opts),
         };
         let Some(id) = picked else {
             let skipped = ui.skip_barks(&mut scripts.vm);
@@ -101,18 +102,12 @@ impl App {
         self.dirty = true;
     }
 
-    /// Is `id` out in the world while a script holds the Avatar still (no using or taking it;
-    /// what's in an open window still can be)?
-    fn held_still(&self, id: ObjId) -> bool {
-        self.game.in_stasis() && self.game.world.container(id).is_none()
-    }
-
     /// Use `id` (a double click, the pad's X): open, talk, search a body; out of reach, the red
     /// cross for a moment.
     pub(super) fn use_thing(&mut self, id: ObjId) {
         self.pending_look = None;
-        if self.held_still(id) {
-            return;
+        if self.game.in_stasis() {
+            return; // held still by a script: nothing used (WORLD.C, CONTGUMP.C)
         }
         if self.game.can_use(id) {
             self.game.use_item(id);
@@ -149,7 +144,7 @@ impl App {
                 self.left_jumped = true; // (and isn't a click)
             } else {
                 self.press = Some(self.mouse);
-                self.press_item = self.item_under_mouse().filter(|&id| !self.held_still(id));
+                self.press_item = self.item_under_mouse().filter(|_| !self.game.in_stasis());
                 self.dragging = false;
             }
             return;
@@ -374,12 +369,14 @@ impl App {
         if self.last_win_click.is_some_and(|(w, t)| w == item && now - t < DOUBLE_CLICK) {
             if item == gumps::GAUGE_ID {
                 self.windows.gauge = None;
-                if !self.windows.items().contains(&AVATAR) {
+                // (Ours: DOS's gauge only closes. Not while a script holds him, as Z.)
+                if !self.game.in_stasis() && !self.windows.items().contains(&AVATAR) {
                     self.game.trigger(AVATAR, event::USE); // the Avatar's script opens its paperdoll
                 }
             } else {
-                // Its owner is used (ScummVM's ContainerGump: a double click on the window uses
-                // the container), so its script closes it as it opened it: a chest's lid shuts.
+                // Its owner is used (CONTGUMP.C ContainerGump, even while a script holds him: a
+                // double click on the window uses the container), so its script closes it as it
+                // opened it: a chest's lid shuts.
                 self.game.use_item(item);
             }
             self.last_win_click = None;
@@ -407,6 +404,9 @@ impl App {
 
     /// I: the Avatar's backpack (its own script opens the window).
     pub(super) fn open_backpack(&mut self) {
+        if self.game.in_stasis() {
+            return; // (WORLD.C: not while a script holds him)
+        }
         match self.game.backpack() {
             Some(id) => {
                 self.game.trigger(id, event::USE);

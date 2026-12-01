@@ -86,6 +86,7 @@ struct Sorted {
     sy_bot: i32,
     flat: bool,
     big_square: bool,
+    over: bool,
     land: bool,
     roof: bool,
     draw: bool,
@@ -118,6 +119,7 @@ impl Sorted {
             sy_bot: x / 8 + y / 8 - z,
             flat: z_top == z,
             big_square: x - x_left == y - y_far && x - x_left >= 128,
+            over: t.over,
             land: t.land,
             roof: t.roof,
             draw: t.draw,
@@ -245,6 +247,13 @@ fn below(a: &Sorted, b: &Sorted) -> bool {
     }
     if a.x == b.x && a.y == b.y && a.trans != b.trans {
         return !a.trans;
+    }
+    // A kind marked to go over (byte 5 bit 0x40: rugs, pentagrams, curtains) goes over one that
+    // isn't (DLASM.ASM DL_ItemNode::compare). Here, after ScummVM's z and flat rules rather than
+    // straight after the boxes' tests as there: the original compares only pairs its display
+    // graph doesn't already order, so fire under a roof stays under it (map 12, DOS checked).
+    if a.over != b.over {
+        return b.over;
     }
     // Land before roof; roofs first.
     if a.land && b.land && a.roof != b.roof {

@@ -473,7 +473,7 @@ fn shot_things_land_where_aimed_and_fireballs_find_the_avatar() {
         g.stats.get(AVATAR).unwrap().hp < hp
     });
     assert!(burnt, "burnt");
-    (0..700).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default())); // (the rest go out in time)
+    (0..700).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default())); // (the rest burst on walls)
     assert!(!g.world.objects().any(|id| g.world.get(id).is_some_and(|it| it.shape == 260)), "no fireballs left");
     assert!(!g.world.objects().any(|id| g.world.get(id).is_some_and(|it| it.shape == 261)), "its flames gone too");
 }
@@ -525,4 +525,29 @@ fn strength_comes_one_short_of_650_for_sure() {
         g.update(1.0 / 30.0, &Input::default());
         assert_eq!(g.stats.get(AVATAR).unwrap().str, 11);
     }
+}
+
+/// Map 54's lever puzzle: the five levers by the plinth (LEVER, quality 6) deal out qualities 2
+/// to 6; the one given 2 sends a ball (260, type 4, three flames) from each of the five braziers
+/// (605) round it, placed as BALLS.C Ball::init finds room (from 100 back, in steps of 25), after
+/// the Avatar, burning him (5 to 10 fire each) as they reach him. Tester: none came.
+#[test]
+#[ignore]
+fn the_wrong_lever_sends_fire_balls() {
+    let Some(mut g) = saved(1) else { return };
+    g.put_avatar(54, (17900, 10800, 16));
+    (0..30).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
+    let lever = 18263;
+    let it = g.world.get(lever).unwrap();
+    g.world.set(&g.data, lever, u8data::map::Item { quality: 2, frame: 5, ..it });
+    let hp = g.stats.get(AVATAR).unwrap().hp;
+    g.trigger(lever, u8engine::usecode::event::USE);
+    g.update(1.0 / 30.0, &Input::default());
+    let count = |g: &Game, s: u32, f: fn(u32) -> bool| {
+        g.world.objects().filter(|&id| g.world.get(id).is_some_and(|i| i.shape == s && f(i.frame))).count()
+    };
+    assert_eq!(count(&g, 260, |f| f == 4), 5, "a ball from each brazier");
+    assert_eq!(count(&g, 261, |f| (1..=3).contains(&f)), 15, "each with three flames");
+    (0..60).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
+    assert!(g.stats.get(AVATAR).unwrap().hp < hp, "they find him");
 }

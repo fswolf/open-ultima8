@@ -108,10 +108,11 @@ pub fn close_item_gumps(c: &mut Ctx) -> u32 {
     c.vm.events.push_back(UiEvent::CloseItemGumps);
     0
 }
-/// TonysBalls(_, _, x, y, z): a fireball after the Avatar (LEVER).
+/// TonysBalls(type, variety, x, y, z): a ball after the Avatar (LEVER; BALLS.C).
 pub fn tonys_balls(c: &mut Ctx) -> u32 {
-    let at = (c.arg2(4) as i16 as i32, c.arg2(6) as i16 as i32, c.arg1(8) as i32);
-    c.vm.requests.push(Request::Fireball(at));
+    let (kind, variety) = (c.arg2(0) as u32, c.arg2(2));
+    let at = (c.arg2(4) as i32, c.arg2(6) as i32, c.arg2(8) as i32);
+    c.vm.requests.push(Request::Fireball { kind, variety, at });
     0
 }
 /// castGrantPeace (ERTHSPEL): the game casts it (see `peace`).

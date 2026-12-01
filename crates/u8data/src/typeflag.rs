@@ -35,6 +35,9 @@ pub mod flag {
     pub const TRANSL: u16 = 0x0800;
     /// Editor-only marker (byte 5 bit 4).
     pub const EDITOR: u16 = 0x1000;
+    /// Drawn over what it overlaps when the two aren't clearly apart (byte 5 bit 0x40, DLASM.ASM
+    /// DL_ItemNode::compare's unknown1): rugs, pentagrams, tapestries, curtains, fire, flares.
+    pub const OVER: u16 = 0x2000;
 }
 
 pub mod family {
@@ -87,7 +90,10 @@ impl TypeFlags {
                 .0
                 .iter()
                 .map(|b| ShapeInfo {
-                    flags: b[0] as u16 | ((b[1] & 0x0F) as u16) << 8 | if b[5] & 0x10 != 0 { flag::EDITOR } else { 0 },
+                    flags: b[0] as u16
+                        | ((b[1] & 0x0F) as u16) << 8
+                        | if b[5] & 0x10 != 0 { flag::EDITOR } else { 0 }
+                        | if b[5] & 0x40 != 0 { flag::OVER } else { 0 },
                     family: b[1] >> 4,
                     x: b[2] >> 4,
                     y: b[3] & 0x0F,

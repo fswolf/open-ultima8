@@ -10,7 +10,7 @@ use crate::geom::dir_towards;
 use crate::npc::Walk;
 use crate::stats::FEIGN_TICKS;
 use crate::usecode::{event, Pid};
-use crate::world::{ObjId, AVATAR};
+use crate::world::{item_flag, ObjId, AVATAR};
 use u8data::anim::action;
 
 /// How far round a ghost its skulls count against swinging from afar (COMBATBR.C).
@@ -43,6 +43,8 @@ const TREE_LOOK: i32 = 160;
 const CLONE_LOOK: i32 = 600;
 /// Shape of demons (ScummVM): like the undead, they aren't fooled by someone playing dead.
 const DEMON: u32 = 96;
+/// The two fidgets a kind may have (COMBATBR.C wander: 0x2f, 0x30).
+const FIDGET: usize = 0x2f;
 
 /// What a fighter is doing between ticks.
 #[derive(Default)]
@@ -213,6 +215,15 @@ impl Game {
             }
             return;
         }
+        // Someone unseen isn't followed (COMBATBR.C process), but by ghosts and their skulls:
+        // only struck when in reach, else the fighter wanders.
+        let unseen = self.world.get(t).is_some_and(|it| it.flags & item_flag::INVISIBLE != 0);
+        let shape = self.world.get(id).map_or(0, |it| it.shape);
+        if unseen && shape != crate::monsters::GHOST && shape != crate::monsters::SKULL {
+            f.walk = None;
+            self.wander(id, f);
+            return;
+        }
         // Close in, planning again as the quarry moves.
         f.walked += 1;
         if f.walk.is_none() || f.walked >= REPLAN_TICKS {
@@ -298,9 +309,23 @@ impl Game {
         if self.select_target(id, CLONE_LOOK) {
             return false;
         }
-        // (wander: the original also loiters half of these times; this waits instead.)
-        f.wait = (2 + self.world.roll(2)) * 30;
+        self.wander(id, f);
         true
+    }
+
+    /// COMBATBR.C wander(1): with no fidget of its kind (actions 47, 48), or 1 time in 2, it
+    /// waits 2 to 3 seconds (the original loiters half of these times); else it fidgets.
+    fn wander(&mut self, id: ObjId, f: &mut Fighter) {
+        let shape = self.world.get(id).map_or(0, |it| it.shape);
+        let has = |a| self.data.anims.get(shape, a).is_some_and(|x| x.frames.iter().any(|d| !d.is_empty()));
+        let fidgets = [FIDGET, FIDGET + 1].map(has);
+        if fidgets == [false, false] || self.world.roll(2) == 0 {
+            f.wait = (2 + self.world.roll(2)) * 30;
+            return;
+        }
+        let a = if fidgets[0] && (!fidgets[1] || self.world.roll(2) == 0) { FIDGET } else { FIDGET + 1 };
+        let dir = f.dir.unwrap_or_else(|| self.world.facing(&self.data, id).unwrap_or(0));
+        self.world.play(&self.data, id, a, dir);
     }
 
     /// `id` takes `shape`, first frame, facing north (the original's setType and TypeChanger).
