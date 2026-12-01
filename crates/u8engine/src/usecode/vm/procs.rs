@@ -1,5 +1,6 @@
 //! Processes: spawning, finishing, killing and counting them.
 use super::*;
+use crate::world::AVATAR;
 
 impl Vm {
     /// `waiter` sleeps until `target` ends (an intrinsic that blocks its caller: it stops at
@@ -17,14 +18,28 @@ impl Vm {
         }
     }
 
-    /// A new map: every process ends but `keep` and what it waits on (the script that took the
-    /// Avatar there; ScummVM spares the running process), and with them all they asked for.
+    /// A new map: the processes of what was on the old one end (ITEMCACH.C dumpMapLevel destroys
+    /// its things, and with each its processes); a scene's, which set its item to nothing (set
+    /// info), and the Avatar's go on, as `keep` (the script that took him there; ScummVM spares
+    /// the running process) and what it waits on. One waiting on a process that's gone goes
+    /// on (a dead process counts as done: PROCESS.C). The UI's waits end, and all that was asked.
     pub fn kill_for_map_change(&mut self, keep: Option<Pid>) {
-        let Some(keep) = keep else { return self.kill_all() };
-        let waits = self.procs.iter().find(|p| p.pid == keep).and_then(|p| p.wait_for);
-        self.procs.retain(|p| p.pid == keep || Some(p.pid) == waits);
+        let waits = keep.and_then(|k| self.procs.iter().find(|p| p.pid == k)?.wait_for);
+        let goes_on = |p: &Proc| matches!(p.body, Body::Uc(_) | Body::Timer(_)) && (p.item == 0 || p.item == AVATAR);
+        self.procs.retain(|p| Some(p.pid) == keep || Some(p.pid) == waits || goes_on(p));
+        let live: Vec<Pid> = self.procs.iter().map(|p| p.pid).collect();
+        for p in self.procs.iter_mut().filter(|p| p.wait_for.is_some_and(|w| !live.contains(&w))) {
+            (p.wait_for, p.result) = (None, 0);
+            if std::mem::take(&mut p.wake_temp) {
+                p.temp = 0;
+            }
+        }
         (self.events, self.requests) = (Default::default(), vec![]);
         self.sounds.clear();
+        if !self.procs.iter().any(|p| matches!(p.body, Body::Uc(_))) {
+            self.stasis = false; // (no script left to let him go)
+            self.heap.clear();
+        }
     }
 
     /// Stop every script and drop everything they held (map change, or an escape hatch).

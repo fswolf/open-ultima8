@@ -161,7 +161,7 @@ impl Game {
         keep: Option<crate::usecode::Pid>,
     ) -> bool {
         let Some(mut av) = self.world.get(AVATAR) else { return false };
-        let dir = self.avatar.as_ref().map(|a| a.dir);
+        let (dir, first) = (self.avatar.as_ref().map(|a| a.dir), self.avatar.as_ref().map(Avatar::first_step));
         let fighting = self.world.in_combat(AVATAR);
         let mut carried = None;
         if map != self.map() {
@@ -182,6 +182,7 @@ impl Game {
         }
         self.avatar = Avatar::new(&self.data, &self.world).map(|mut a| {
             a.dir = dir.unwrap_or(a.dir);
+            a.set_first_step(first.unwrap_or(a.first_step())); // (the same foot leads on)
             a.arrive(&self.data, &mut self.world);
             a
         });

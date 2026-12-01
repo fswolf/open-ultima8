@@ -57,8 +57,10 @@ Parsers must never panic on bad input (`parsers_survive_garbage`, `real_data_mut
   jumps (a climb that `World::anim_fits`, else straight up, else `jump`, aimed at the pointer's
   `Aim` if he's strong enough, as ANIMCLAS.C's StandingLeap), running leaps, advance and retreat,
   swings, kicks, blocks; `avatar/acts.rs` plays them: a walk, run or careful step is tried first
-  (`choose_move`, ANIMPRIM.C's initialize: slower, shifted aside or turned a way, the first that
-  plays out; none, after a failure, he stands), a move blocked stops the action, a running leap
+  (`choose_move`, ANIMPRIM.C's initialize, in its order: as asked, a careful step turned,
+  shifted 16 or 32 at once (`World::shift_to`), a walk or run turned, shifted 48, then slower;
+  a walk's second step tested a frame further; none: he stands, or walks off an edge he was
+  heading over), a frame blocked fails the action (no sliding along walls), a running leap
   into something is a bump (the game hurts him 1 in 3), a step over an edge drops him, the
   frames' sounds go out (`take_sounds`), and a falling Avatar with the move button held may
   catch a ledge (`cling`, GRAVITY.C) and hang (pull up or let go). He's moved at once, as the

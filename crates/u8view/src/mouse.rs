@@ -1,6 +1,7 @@
-//! The original's mouse: the pointer is an arrow out from the Avatar. Its direction is where to go,
-//! its length how: short = careful step, medium = walk, long = run (both buttons: jump). In combat
-//! stance the arrows are red: towards where the Avatar faces advances, away retreats.
+//! The original's mouse: the pointer is an arrow out from where the Avatar stands. Its direction
+//! is where to go, where it is how: close = careful step, the view's edge = run, between = walk
+//! (both buttons: jump). In combat stance the arrows are red: towards where the Avatar faces
+//! advances, away retreats.
 use std::path::Path;
 use u8data::{palette::Palette, shape::Shape};
 use u8render::upscale;
@@ -16,32 +17,49 @@ pub enum Reach {
     Long,
 }
 
-/// Game pixels from the Avatar's feet the short arrow reaches at least (past its body).
-const SHORT_AT_LEAST: f32 = 28.0;
-/// Where the arrow starts: this far (world z) above the Avatar's base, its feet on screen.
+/// Where a finger (or the pad's pointer brought home) is the Avatar's arrow: his feet, this far
+/// (world z) above his base.
 pub const FEET_UP: i32 = 6;
+/// A finger's arrow is short this close at least (past his figure).
+const SHORT_AT_LEAST: f32 = 28.0;
 
-/// The pointer at (dx, dy) game pixels from the Avatar in a vw×vh view: (screen sector 0–7,
-/// clockwise from up, reach). Vertical distance counts double, as the isometric view squashes it.
-pub fn aim(dx: i32, dy: i32, (vw, vh): (u32, u32)) -> (usize, Reach) {
+/// A finger held at (dx, dy) game pixels from his feet in a vw×vh view (touch is ours, not the
+/// original's): (screen sector, reach), in 45-degree slices with up-down counted double; short
+/// within an eighth of the view, long past 0.4 of it.
+pub fn touch_aim(dx: i32, dy: i32, (vw, vh): (u32, u32)) -> (usize, Reach) {
     let (x, y) = (dx as f32, dy as f32 * 2.0);
     let sector = ((x.atan2(-y).to_degrees() + 360.0 + 22.5) / 45.0) as usize % 8;
-    // As in the original at 320×200: short within ~33 px, medium within ~80 px, scaled to the view.
     let (vw, vh) = (vw as f32, vh as f32);
-    // (Zoomed right in, short still reaches past the Avatar's figure.)
     let short = (vw / 8.0).min(vh / 6.0).max(SHORT_AT_LEAST);
     let medium = (vw * 0.4).min(vh * 0.4).max(short * 2.4);
     let d = (dx as f32).hypot(dy as f32);
-    (
-        sector,
-        if d < short {
-            Reach::Short
-        } else if d < medium {
-            Reach::Medium
-        } else {
-            Reach::Long
-        },
-    )
+    (sector, [Reach::Short, Reach::Medium, Reach::Long][(d >= short) as usize + (d >= medium) as usize])
+}
+
+/// The pointer at (x, y) game pixels in a w×h view, as the original reads it (U8POINT.C
+/// getFrame, calcErection): from a fixed point, the view's middle 14 down (where he stands:
+/// (160, 114) at 320×200); the way by the slope dy·8/dx in whole numbers: up or down from 12
+/// either way, left or right within 2, slanted between; careful steps within 30 across and 25
+/// up or down of the point, a run in the view's edge band (10 of 320 at each side, 10 of 200
+/// at top and bottom; the same share of a bigger view), a walk between. Returns (screen
+/// sector 0–7, clockwise from up, reach).
+pub fn aim((x, y): (i32, i32), (w, h): (i32, i32)) -> (usize, Reach) {
+    let (dx, dy) = (x - w / 2, y - (h / 2 + 14));
+    let sector = match if dx == 0 { 12 } else { dy * 8 / dx } {
+        s if s.abs() >= 12 => 4 * (dy > 0) as usize,
+        s if s < -2 => 1 + 4 * (dx < 0) as usize,
+        s if s > 2 => 3 + 4 * (dy <= 0) as usize,
+        _ => 2 + 4 * (dx < 0) as usize,
+    };
+    let (bx, by) = (w / 32, h / 20);
+    let reach = if !(bx..=w - bx).contains(&x) || !(by..=h - by).contains(&y) {
+        Reach::Long
+    } else if dx.abs() <= 30 && dy.abs() <= 25 {
+        Reach::Short
+    } else {
+        Reach::Medium
+    };
+    (sector, reach)
 }
 
 /// U8 facing (0 = NE … 7 = N) for a screen sector.
@@ -128,16 +146,32 @@ impl Cursors {
 mod tests {
     use super::*;
 
+    /// Pointer places at 320×200 against the way DOS went (each checked there by where he
+    /// went): the arrow's facing and reach.
     #[test]
-    fn aiming_matches_the_arrow_frames() {
+    fn steering_is_the_originals() {
         let v = (320, 200);
-        assert_eq!(aim(0, -60, v), (0, Reach::Medium)); // up
-        assert_eq!(aim(60, -30, v), (1, Reach::Medium)); // 2:1 up-right is the diagonal
-        assert_eq!(aim(60, 0, v), (2, Reach::Medium));
-        assert_eq!(aim(0, 60, v), (4, Reach::Medium));
-        assert_eq!(aim(-60, 0, v), (6, Reach::Medium));
-        assert_eq!(aim(5, 5, v).1, Reach::Short);
-        assert_eq!(aim(150, 0, v).1, Reach::Long);
+        let at = |x, y| {
+            let (s, r) = aim((x, y), v);
+            (facing(s), r)
+        };
+        let walks = [((240, 60), 0), ((240, 114), 1), ((215, 165), 2), ((160, 170), 3)];
+        let more = [((100, 154), 4), ((70, 114), 5), ((80, 74), 6), ((160, 50), 7)];
+        for (p, f) in walks.into_iter().chain(more) {
+            assert_eq!(at(p.0, p.1), (f, Reach::Medium), "{p:?}");
+        }
+        for (p, f) in [((312, 38), 0), ((315, 114), 1), ((312, 190), 2)] {
+            assert_eq!(at(p.0, p.1), (f, Reach::Long), "{p:?}");
+        }
+        assert_eq!(at(184, 98), (0, Reach::Short));
+        // The edges: the careful box 30 either side and 25 up and down, the run band inside 10.
+        assert_eq!((at(190, 139).1, at(191, 114).1, at(160, 140).1), (Reach::Short, Reach::Medium, Reach::Medium));
+        assert_eq!(
+            (at(10, 100).1, at(9, 100).1, at(310, 190).1, at(160, 191).1),
+            (Reach::Medium, Reach::Long, Reach::Medium, Reach::Long)
+        );
+        // A bigger view: the same box, the band its share (1/32 across, 1/20 down).
+        assert_eq!((aim((640, 360), (1280, 720)).1, aim((1241, 360), (1280, 720)).1), (Reach::Short, Reach::Long));
         // Screen right walks like the right arrow key (facing 1), up like the up key (7).
         assert_eq!((facing(2), facing(0)), (1, 7));
         assert_eq!(arrow(2, Reach::Long), 18);

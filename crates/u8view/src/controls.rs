@@ -19,12 +19,17 @@ impl App {
         if !self.controlling() || self.menu_open() {
             return None;
         }
-        // From the Avatar's feet, as the original measures it (ScummVM: 14 below the view's
-        // centre, which is the camera's point 20 up); from mid-body the aim was off.
+        // From a fixed point of the view (U8POINT.C), not his feet: the view keeps a pace of its
+        // own, so his place on it swings a little. (A finger: from his feet, as before.)
         let a = self.game.world.get(AVATAR)?;
-        let (fx, fy) = u8render::project(a.x, a.y, a.z + mouse::FEET_UP);
-        let ((mx, my), (_, (w, h))) = (self.mouse_world(), self.world_view());
-        Some(mouse::aim(mx - fx, my - fy, (w as u32, h as u32)))
+        let ((_, (w, h)), z) = (self.world_view(), self.view.zoom as f64);
+        if self.owner == crate::Owner::Touch {
+            let (fx, fy) = u8render::project(a.x, a.y, a.z + mouse::FEET_UP);
+            let (mx, my) = self.mouse_world();
+            return Some(mouse::touch_aim(mx - fx, my - fy, (w as u32, h as u32)));
+        }
+        let (x, y) = ((self.mouse.0 / z).floor() as i32, (self.mouse.1 / z).floor() as i32);
+        Some(mouse::aim((x, y), (w as i32, h as i32)))
     }
 
     /// The point on the thing under the pointer (where a jump would leap to).

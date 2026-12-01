@@ -792,6 +792,9 @@ fn the_storm_tint_stays_outdoors() {
     run(&mut g, 30);
     assert_eq!(g.vm().unwrap().fade.transform, 3, "out in the rain: grey");
     assert_eq!(g.vm().unwrap().global_bits(TINTED, 1), 1);
+    // (Once the tint's done: the Avatar's processes go along to a new map, as in the original,
+    // and his schedule for the new map would bow out to the one still fading.)
+    run(&mut g, 30);
     g.put_avatar(50, (13000, 13000, 0)); // (underground)
     run(&mut g, 30);
     assert_eq!(g.vm().unwrap().fade.transform, 0, "indoors: as normal");

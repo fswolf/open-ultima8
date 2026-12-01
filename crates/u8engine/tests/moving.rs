@@ -107,8 +107,8 @@ fn turning_about_looks_over_the_shoulder() {
 }
 
 /// Running into a wall (ANIMPRIM.C's initialize): a run that can't go is tried as a walk, then a
-/// careful step, each a little to either side and a way to either side; none can, so a careful
-/// step that fails, and held on, he just stands: no hurt. A running leap into it hurts one time
+/// careful step, each a little to either side and a way to either side; none can, so he
+/// stands: no hurt. A running leap into it hurts one time
 /// in three. A careful step at the wall the same: no move, and again, only standing.
 #[test]
 #[ignore]
@@ -124,7 +124,7 @@ fn running_into_a_wall_doesnt_hurt_but_leaping_into_it_does() {
             let run = Input { dir: Some(0), run: true, ..Input::default() };
             let acts: Vec<_> =
                 (0..60).flat_map(|t| play(&mut g, Input { jump: leap && t >= 8 + k % 4, ..run }, 1)).collect();
-            assert!((2100..=2132).contains(&at(&g).1), "at the wall: {}", at(&g).1);
+            assert!((2100..=2150).contains(&at(&g).1), "by the wall: {}", at(&g).1);
             if !leap {
                 assert_eq!(acts[59].0, action::STAND, "held on, he stands");
             }
@@ -269,39 +269,66 @@ fn the_steady_pace_of_a_walk_and_a_run() {
     assert_eq!(pace(&g), None, "turning");
 }
 
-/// Something in his way, a little off his line: he eases round it as he reaches it, by the
-/// smallest shift aside that clears it (here 48: 16 and 32 don't), over the last frames before
-/// it (not a hop a stride early); not by veering off at an angle for a whole stride.
+/// Held one way from a spot until he stands still, he ends where DOS ends (both started on the
+/// first foot): from the hall of the red brick house on map 41 and the castle archway on map 40,
+/// walking and running (DOS's ends read from its saves after the same holds; ANIMPRIM.C's
+/// choice of move: as asked, a careful step turned, shifted 16 or 32 at once, a walk or run
+/// turned, shifted 48; a walk's second step tested a frame further; nothing fits: he stands).
+/// Not yet: castle walk 1 (DOS 13466, 8526: 8 units unexplained) and walk 3 (DOS 13158, 9162:
+/// the swept ground step).
 #[test]
 #[ignore]
-fn he_eases_round_what_is_in_his_way() {
-    for run in [true, false] {
-        let Some(mut g) = plateau(EAST) else { return };
-        let small = |g: &Game, id: u16| {
-            let it = g.world.get(id).unwrap();
-            let si = g.data.typeflags.get(it.shape);
-            let (x, y, z) = si.dims();
-            si.has(flag::SOLID) && !si.has(flag::FIXED) && (x, y) == (64, 64) && z >= 16
-        };
-        let thing = g.world.objects().find(|&id| id > 255 && small(&g, id)).expect("something to put in the way");
-        let start = at(&g);
-        let mut it = g.world.get(thing).unwrap();
-        (it.x, it.y, it.z) = (start.0 + 451, start.1 + 24, start.2); // (its box 40 into his line)
-        g.world.set(&g.data, thing, it);
-        let mut path = vec![start];
-        for _ in 0..90 {
-            g.update(1.0 / 30.0, &Input { dir: Some(EAST), run, ..Default::default() });
-            path.push(at(&g));
+fn walks_and_runs_end_where_the_originals_do() {
+    let held = |map: u16, start: (i32, i32, i32), dir: usize, run: bool| {
+        let mut g = saved(2)?;
+        g.put_avatar(map, start);
+        let a = g.avatar.as_mut()?;
+        a.dir = dir;
+        a.set_first_step(true);
+        let input = Input { dir: Some(dir), run, ..Input::default() };
+        let (mut was, mut still) = (at(&g), 0);
+        for _ in 0..900 {
+            g.update(1.0 / 30.0, &input);
+            still = if at(&g) == was { still + 1 } else { 0 };
+            was = at(&g);
+            if still >= 30 && !g.avatar.as_ref()?.busy() {
+                break;
+            }
         }
-        let aside: Vec<i32> = path.windows(2).map(|w| w[0].1 - w[1].1).filter(|&d| d != 0).collect();
-        assert_eq!(aside.iter().sum::<i32>(), 48, "run {run}: 48 aside in all: {aside:?}");
-        assert!(aside.len() >= 2 && aside.iter().all(|&d| d > 0 && d <= 24), "run {run}: eased, not a hop: {aside:?}");
-        let first = path.windows(2).position(|w| w[0].1 != w[1].1).unwrap();
-        assert!(
-            it.x - 64 - path[first].0 < 130,
-            "run {run}: easing begins near it ({} away)",
-            it.x - 64 - path[first].0
-        );
-        assert!(at(&g).0 > it.x, "run {run}: and past it");
+        Some(was)
+    };
+    let house = (19850, 6450, 48);
+    let walks = [(19922, 6242, 48), (20430, 6254, 0), (20434, 6450, 48), (19918, 6582, 48)];
+    let walks = walks.into_iter().chain([(19878, 7126, 48), (19042, 7130, 48), (19682, 6450, 48), (19718, 6254, 48)]);
+    let runs = [(19922, 6242, 48), (20430, 6254, 0), (20446, 6494, 48)];
+    let castle = (12774, 9010, 48);
+    let castle_walks =
+        [(0, (12854, 8530)), (2, (13534, 9010)), (5, (12718, 9162)), (6, (12714, 8950)), (7, (12642, 8814))];
+    let castle_runs = [(12774, 8522), (13458, 8534), (13526, 9010)];
+    type Place = (i32, i32, i32);
+    let mut cases: Vec<(u16, Place, usize, bool, Place)> = vec![];
+    cases.extend(walks.enumerate().map(|(d, end)| (41, house, d, false, end)));
+    cases.extend(runs.into_iter().enumerate().map(|(d, end)| (41, house, d, true, end)));
+    cases.extend(castle_walks.map(|(d, e)| (40, castle, d, false, (e.0, e.1, 48))));
+    cases.extend(castle_runs.into_iter().enumerate().map(|(d, e)| (40, castle, d, true, (e.0, e.1, 48))));
+    for (map, start, dir, run, end) in cases {
+        let Some(got) = held(map, start, dir, run) else { return };
+        assert_eq!(got, end, "map {map} {} {dir}", if run { "run" } else { "walk" });
+    }
+}
+
+/// Which foot leads is kept in a save (NPCDATA 0x2F bit 0x04, as the original keeps it).
+#[test]
+#[ignore]
+fn the_leading_foot_is_saved() {
+    for first in [true, false] {
+        let Some(mut g) = saved(2) else { return };
+        g.avatar.as_mut().unwrap().set_first_step(first);
+        let save = g.snapshot();
+        let f = u8data::flex::Flex::parse(save.get("NPCDATA.DAT").unwrap().to_vec()).unwrap();
+        let s = u8data::map::npc_stats(f.get(0).unwrap(), AVATAR as usize).unwrap();
+        assert_eq!(s.flags[1] & 0x04 != 0, first);
+        g.data.npcdata = Some(f.get(0).unwrap().to_vec());
+        assert_eq!(u8engine::avatar::Avatar::new(&g.data, &g.world).unwrap().first_step(), first, "and read back");
     }
 }

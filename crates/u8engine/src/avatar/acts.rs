@@ -5,14 +5,8 @@
 use super::*;
 use crate::world::WALK_STEP;
 
-/// Shifts aside tried for a blocked walk, run or careful step: 16, 32 and 48, left first. (The
-/// original tries a walk or run turned a way before the 48s; a turned run veers off for a whole
-/// stride, up to 160 off his line, so here every shift comes first.)
-const SHIFTS: [(i32, bool); 6] = [(16, false), (16, true), (32, false), (32, true), (48, false), (48, true)];
-/// A shift aside is eased over at most this many frames (see `Avatar::drift`).
-const DRIFT_FRAMES: usize = 2;
-/// Moves added to some frames of an action: (place in its frames, (dx, dy)).
-pub(super) type Drift = Vec<(usize, (i32, i32))>;
+/// ANIM.DAT action flag: a two-step action that loops (the walk; see `anim_range`).
+const LOOPING: u16 = 0x04;
 
 /// Where a frame's move takes him.
 enum Way {
@@ -42,11 +36,11 @@ impl Avatar {
         while self.act.is_none() {
             let Some((action, dir)) = self.then.pop_front() else { return };
             let mut dir = dir.unwrap_or(self.dir) % 8;
-            let (mut action, mut drift) = (action, vec![]);
+            let mut action = action;
             self.slip = None;
             if matches!(action, action::WALK | action::RUN | action::STEP) && !(action == action::STEP && self.over) {
                 let was = world.get(AVATAR).map(|it| (it.x, it.y, it.z));
-                (action, dir, drift) = self.choose_move(gd, world, action, dir);
+                (action, dir) = self.choose_move(gd, world, action, dir);
                 // (Shifted aside at once: drawn going there over the first frame, not hopping.)
                 self.slip = was.filter(|&w| world.get(AVATAR).is_some_and(|it| (it.x, it.y, it.z) != w));
             }
@@ -71,12 +65,10 @@ impl Avatar {
                 pace: (a.repeat as f32 + 1.0) / 30.0,
                 struck: false,
                 stopped: false,
-                over: action == action::STEP && std::mem::take(&mut self.over),
                 leap,
-                drift,
             });
+            self.over &= action != action::STEP; // (the step over the edge, taken)
             self.last = (action, dir);
-            self.failed &= action == action::STAND;
             // Exertion: swings and kicks; climbs by their height (a pull-up as 40).
             self.effort = match action {
                 action::ATTACK | action::KICK => Some(Effort::Strike),
@@ -89,126 +81,81 @@ impl Avatar {
 
     /// How `action` facing `dir` would go from `at` (ANIMPRIM.C, run as a test): Some(false) it
     /// plays out, Some(true) it goes over an edge (which a test counts as failing too), None
-    /// it's blocked.
-    fn try_act(&self, gd: &GameData, world: &World, action: usize, dir: usize, at: (i32, i32, i32)) -> Option<bool> {
-        self.trial(gd, world, action, dir, at, &[]).ok()
-    }
-
-    /// [`try_act`](Self::try_act) with `drift` added to some frames' moves (see [`Act::drift`]):
-    /// Ok(over an edge?) if it plays out, else the place in its frames of the one that's blocked.
-    fn trial(
+    /// it's blocked. A walk's second step, tested, plays on into the frame that begins the next
+    /// first step (ANIMPRIM.C process: at that frame it asks whether the same action comes
+    /// next, and in a test it does), so it needs that much more room.
+    fn try_act(
         &self,
         gd: &GameData,
         world: &World,
         action: usize,
         dir: usize,
         mut at: (i32, i32, i32),
-        drift: &[(usize, (i32, i32))],
-    ) -> Result<bool, usize> {
-        let a = world.get(AVATAR).and_then(|it| gd.anims.get(it.shape, action)).ok_or(0usize)?;
-        let frames = a.frames.get(dir).ok_or(0usize)?;
-        let again = self.last.0 == action;
-        for (n, k) in anim_range(a.flags, frames.len(), self.first, again).into_iter().enumerate() {
+    ) -> Option<bool> {
+        let a = world.get(AVATAR).and_then(|it| gd.anims.get(it.shape, action))?;
+        let frames = a.frames.get(dir)?;
+        let mut ks = anim_range(a.flags, frames.len(), self.first, self.last.0 == action);
+        if crate::world::two_step(a.flags) && a.flags & LOOPING != 0 && !self.first {
+            ks.push(frames.len() - 1);
+        }
+        for k in ks {
             let fwd = 4 * frames.get(k).map_or(0, |f| f.ddir as i32);
-            let side = drift.iter().find(|d| d.0 == n).map_or((0, 0), |d| d.1);
-            let (dx, dy) = (DIRS[dir].0 * fwd + side.0, DIRS[dir].1 * fwd + side.1);
-            if (dx, dy) != (0, 0) {
-                let to = world.step_from(AVATAR, at, dx, dy, true, (WALK_STEP, i32::MAX)).ok_or(n)?;
+            if fwd != 0 {
+                let to =
+                    world.step_from(AVATAR, at, DIRS[dir].0 * fwd, DIRS[dir].1 * fwd, true, (WALK_STEP, i32::MAX))?;
                 if to.2 < at.2 - STEP {
-                    return Ok(true);
+                    return Some(true);
                 }
                 at = to;
             }
         }
-        Ok(false)
+        Some(false)
     }
 
-    /// A shift aside of `by` drawn out over the last frames that carry him before the one that
-    /// would be blocked (at most [`DRIFT_FRAMES`]), so he eases round what's in the way as he
-    /// reaches it rather than hopping aside a stride early. The original makes the shift at
-    /// once, before the step; that's what's done when he's blocked straight away, or when the
-    /// eased way doesn't play out.
-    fn drift(
-        &self,
-        gd: &GameData,
-        world: &World,
-        action: usize,
-        dir: usize,
-        start: (i32, i32, i32),
-        by: (i32, i32),
-    ) -> Option<Vec<(usize, (i32, i32))>> {
-        let blocked = self.trial(gd, world, action, dir, start, &[]).err()?;
-        let a = gd.anims.get(world.get(AVATAR)?.shape, action)?;
-        let frames = a.frames.get(dir)?;
-        let again = self.last.0 == action;
-        let moving: Vec<usize> = anim_range(a.flags, frames.len(), self.first, again)
-            .into_iter()
-            .enumerate()
-            .take(blocked)
-            .filter(|&(_, k)| frames.get(k).is_some_and(|f| f.ddir != 0))
-            .map(|(n, _)| n)
-            .collect();
-        let ease = &moving[moving.len().saturating_sub(DRIFT_FRAMES)..];
-        let n = ease.len() as i32;
-        if n == 0 {
-            return None;
-        }
-        let share = |i: i32, v: i32| v * (i + 1) / n - v * i / n;
-        let drift: Vec<_> =
-            ease.iter().enumerate().map(|(i, &f)| (f, (share(i as i32, by.0), share(i as i32, by.1)))).collect();
-        (self.trial(gd, world, action, dir, start, &drift) == Ok(false)).then_some(drift)
-    }
-
-    /// The Avatar's walk, run or careful step about to start (ANIMPRIM.C's initialize): as it
-    /// is, else slower (run, walk, careful step), each also a little to either side (shifting
-    /// him there first) or a way to either side; the first that plays out is taken. Nothing
-    /// does: a careful step (it fails, and he stands); after one that failed already, he stands.
-    fn choose_move(&self, gd: &GameData, world: &mut World, action: usize, dir: usize) -> (usize, usize, Drift) {
-        let Some(mut it) = world.get(AVATAR) else { return (action, dir, vec![]) };
+    /// The Avatar's walk, run or careful step about to start, as ANIMPRIM.C's initialize
+    /// chooses it: of run, walk and careful step, from the one asked on, the first that plays
+    /// out, tried as asked; a careful step turned right, then left; shifted 16 to the left, to
+    /// the right, then 32; a walk or run turned right, then left; shifted 48 left, then right.
+    /// A shift is made at once (and tested as one move there: [`World::shift_to`]). Nothing
+    /// plays out: the move asked if it takes him over an edge (he walks off), else he stands.
+    fn choose_move(&self, gd: &GameData, world: &mut World, action: usize, dir: usize) -> (usize, usize) {
+        let Some(mut it) = world.get(AVATAR) else { return (action, dir) };
         let start = (it.x, it.y, it.z);
-        let turns = [(dir + 1) % 8, (dir + 7) % 8];
-        let fits = |m: usize, d: usize, at| self.try_act(gd, world, m, d, at) == Some(false);
-        // A shift of `by` to the left (or right), 16 at a time, as long as there's room.
-        let aside = |m: usize, by: &[(i32, bool)]| {
-            by.iter().find_map(|&(off, right)| {
-                let side = if right { (dir + 2) % 8 } else { (dir + 6) % 8 };
-                let mut at = start;
-                for _ in 0..off / 16 {
-                    at = world.step_from(AVATAR, at, DIRS[side].0 * 16, DIRS[side].1 * 16, true, (WALK_STEP, STEP))?;
-                }
-                fits(m, dir, at).then_some(at)
+        let found = {
+            let fits = |m: usize, d: usize, at| self.try_act(gd, world, m, d, at) == Some(false);
+            let turned = |m: usize| [(dir + 1) % 8, (dir + 7) % 8].into_iter().find(|&d| fits(m, d, start));
+            // (Tested from the spot at his height; he ends there on whatever bears him.)
+            let shifted = |m: usize, by: i32| {
+                [(dir + 6) % 8, (dir + 2) % 8].into_iter().find_map(|side| {
+                    let to = (start.0 + DIRS[side].0 * by, start.1 + DIRS[side].1 * by, start.2);
+                    world.shift_to(gd, AVATAR, start, to).filter(|_| fits(m, dir, to))
+                })
+            };
+            let moves = [action::RUN, action::WALK, action::STEP];
+            let first = moves.iter().position(|&m| m == action).unwrap_or(2);
+            moves[first..].iter().find_map(|&m| {
+                let step = m == action::STEP;
+                let turn = |ok: bool| ok.then(|| turned(m)).flatten().map(|d| (m, d, None));
+                let shift = |by: &[i32]| by.iter().find_map(|&b| shifted(m, b)).map(|p| (m, dir, Some(p)));
+                fits(m, dir, start)
+                    .then_some((m, dir, None))
+                    .or_else(|| turn(step))
+                    .or_else(|| shift(&[16, 32]))
+                    .or_else(|| turn(!step))
+                    .or_else(|| shift(&[48]))
             })
         };
-        let moves = [action::RUN, action::WALK, action::STEP];
-        let first = moves.iter().position(|&m| m == action).unwrap_or(2);
-        let found = moves.iter().enumerate().skip(first).find_map(|(i, &m)| {
-            let turn = |ok: bool| turns.into_iter().find(|&d| ok && fits(m, d, start)).map(|d| (d, None));
-            let pick = fits(m, dir, start)
-                .then_some((dir, None))
-                .or_else(|| turn(m == action::STEP))
-                .or_else(|| aside(m, &SHIFTS).map(|p| (dir, Some(p))))
-                .or_else(|| turn(m != action::STEP));
-            pick.map(|p| (i, m, p))
-        });
-        let dir = found.map_or(dir, |f| f.2 .0);
-        let mut drift = vec![];
-        if let Some((_, m, (_, Some(p)))) = found {
-            match self.drift(gd, world, m, dir, start, (p.0 - start.0, p.1 - start.1)) {
-                Some(d) => drift = d,
-                None => {
+        match found {
+            Some((m, d, shift)) => {
+                if let Some(p) = shift {
                     (it.x, it.y, it.z) = p;
                     world.set(gd, AVATAR, it);
                 }
+                (m, d)
             }
+            None if self.try_act(gd, world, action, dir, start) == Some(true) => (action, dir),
+            None => (action::STAND, dir),
         }
-        // (The original's loop runs out after the careful step whether that played or not.)
-        if found.is_none_or(|f| f.0 == 2) && self.failed {
-            if self.try_act(gd, world, action, dir, (it.x, it.y, it.z)) != Some(true) {
-                return (action::STAND, dir, vec![]);
-            }
-            return (action, dir, vec![]);
-        }
-        (found.map_or(action::STEP, |f| f.1), dir, drift)
     }
 
     /// Play on for `dt` seconds.
@@ -239,8 +186,7 @@ impl Avatar {
         };
         let f = frames[k];
         let fwd = 4 * f.ddir as i32;
-        let side = j.drift.iter().find(|d| d.0 == j.step).map_or((0, 0), |d| d.1);
-        let (mut dx, mut dy, mut dz) = (DIRS[j.dir].0 * fwd + side.0, DIRS[j.dir].1 * fwd + side.1, f.dz as i32);
+        let (mut dx, mut dy, mut dz) = (DIRS[j.dir].0 * fwd, DIRS[j.dir].1 * fwd, f.dz as i32);
         if let Some(l) = j.leap.filter(|l| l.total != 0) {
             // Its share of the way to the point, and of the rise after the take-off.
             (dx, dy) = ((l.to.0 - l.from.0) * fwd / l.total, (l.to.1 - l.from.1) * fwd / l.total);
@@ -294,9 +240,9 @@ impl Avatar {
 
     /// Where the frame's move (`d`) takes him: on the ground as walking does (up a step, down
     /// any way, over an edge (a careful step gets there only as the step over the edge he
-    /// teetered at, or when nothing else would go: see `choose_move`); sliding along a wall met
-    /// slantwise); a climb as its frames say; in the air only if the way is clear (a
-    /// standing jump, blocked, goes on where it is).
+    /// teetered at, or when nothing else would go: see `choose_move`)); a climb as its frames
+    /// say; in the air only if the way is clear (a standing jump, blocked, goes on where it is).
+    /// Blocked, the frame fails (ANIMPRIM.C: no sliding along what's in the way).
     fn way(&self, world: &World, j: &mut Act, f: &AnimFrame, (dx, dy, dz): (i32, i32, i32)) -> Way {
         let Some(it) = world.get(AVATAR) else { return Way::Blocked };
         if climb(j.action) {
@@ -306,16 +252,11 @@ impl Avatar {
             return Way::To((it.x, it.y, it.z));
         }
         if !airborne(j.action) || f.flags & AnimFrame::ON_GROUND != 0 {
-            let slide = !j.over && dx != 0 && dy != 0;
-            let tries = [(dx, dy), (dx, 0), (0, dy)];
-            for &(x, y) in &tries[..if slide { 3 } else { 1 }] {
-                let Some(p) = world.try_move(AVATAR, x, y) else { continue };
-                if p.2 >= it.z - STEP {
-                    return Way::To(p);
-                }
-                return world.try_move_air(AVATAR, x, y, 0).map_or(Way::Blocked, Way::Over);
-            }
-            return Way::Blocked;
+            return match world.try_move(AVATAR, dx, dy) {
+                Some(p) if p.2 >= it.z - STEP => Way::To(p),
+                Some(_) => world.try_move_air(AVATAR, dx, dy, 0).map_or(Way::Blocked, Way::Over),
+                None => Way::Blocked,
+            };
         }
         let clear = ((dx, dy) == (0, 0) || world.ground_below(AVATAR, dx, dy))
             .then(|| world.try_move_air(AVATAR, dx, dy, dz))
@@ -334,7 +275,7 @@ impl Avatar {
     /// (the game decides), and stops all he was to do; else what's queued goes on, and with
     /// nothing more to do, he stands. Up off the ground, he falls.
     fn fail(&mut self, world: &World, j: &Act) {
-        (self.last.0, self.failed) = (FAILED, true);
+        self.last.0 = FAILED;
         if j.flags & (BUMPS | HURTS) != 0 {
             self.stop(); // (everything he was to do, dropped)
             self.bump = Some(j.flags & HURTS != 0);

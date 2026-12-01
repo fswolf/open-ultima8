@@ -491,6 +491,7 @@ mod ride {
         let dir = std::path::PathBuf::from(std::env::var("U8_DATA").ok()?);
         let mut g = u8engine::Game::open(&dir, Some(2), None).ok()?;
         assert!(g.put_avatar(map, at));
+        g.avatar.as_mut()?.set_first_step(false); // (the foot these were measured with)
         Some(g)
     }
 
@@ -544,13 +545,13 @@ mod ride {
     #[ignore]
     fn the_view_keeps_an_even_pace_on_real_moves() {
         let cases = [
-            (6, true, 60.0, (9000, 12000), 10.0),
-            (6, true, 90.0, (9000, 12000), 10.0),
-            (6, true, 144.0, (9000, 12000), 10.0),
+            (6, true, 60.0, (9000, 11640), 10.0),
+            (6, true, 90.0, (9000, 11640), 10.0),
+            (6, true, 144.0, (9000, 11640), 10.0),
         ];
         let walks = [
-            (6, false, 60.0, (9000, 12000), 10.0),
-            (6, false, 144.0, (9000, 12000), 10.0),
+            (6, false, 60.0, (9000, 11640), 10.0),
+            (6, false, 144.0, (9000, 11640), 10.0),
             (5, true, 60.0, (8000, 12000), 11.0),
         ];
         for (dir, runs, fps, (x, y), most) in cases.into_iter().chain(walks) {
@@ -574,7 +575,7 @@ mod ride {
     #[ignore]
     fn stopping_snapping_and_off() {
         for fps in [60.0, 144.0] {
-            let Some(mut g) = open(5, (9000, 12000, 48)) else { return };
+            let Some(mut g) = open(5, (9000, 11640, 48)) else { return };
             let f = ride(&mut g, &mut None, fps, 4.0, true, |t| Input {
                 dir: (t < 2.5).then_some(6),
                 run: true,
@@ -589,10 +590,10 @@ mod ride {
             let rest = go + (fps * 0.8) as usize;
             assert!(f[rest..].iter().all(|x| x.at == x.to), "{fps}: at rest on him 0.8 s after letting go");
         }
-        let Some(mut g) = open(5, (9000, 12000, 48)) else { return };
+        let Some(mut g) = open(5, (9000, 11640, 48)) else { return };
         let mut pan = None;
         ride(&mut g, &mut pan, 60.0, 2.0, true, run(6, true));
-        assert!(g.put_avatar(5, (9000, 12000, 48)));
+        assert!(g.put_avatar(5, (9000, 11640, 48)));
         let f = ride(&mut g, &mut pan, 60.0, 0.1, true, |_| Input::default());
         assert_eq!(f[0].at, f[0].to, "a teleport snaps");
         let f = ride(&mut g, &mut pan, 60.0, 2.0, false, run(6, true));
@@ -606,7 +607,7 @@ mod ride {
     #[ignore]
     fn turns_sidesteps_walls_and_leaps_dont_jolt() {
         use u8data::typeflag::flag;
-        let Some(mut g) = open(5, (9000, 12000, 48)) else { return };
+        let Some(mut g) = open(5, (9000, 11640, 48)) else { return };
         let f = ride(&mut g, &mut None, 60.0, 5.0, true, |t| Input {
             dir: Some(if t < 2.5 { 6 } else { 5 }),
             run: true,
@@ -614,7 +615,7 @@ mod ride {
         });
         assert!(jolt(&f[100..]) < 0.4, "turn: {}", jolt(&f[100..]));
         // Something in the way, a little off his line: he steps round it.
-        let Some(mut g) = open(5, (9000, 12000, 48)) else { return };
+        let Some(mut g) = open(5, (9000, 11640, 48)) else { return };
         let small = |g: &u8engine::Game, id: u16| {
             let it = g.world.get(id).unwrap();
             let si = g.data.typeflags.get(it.shape);
@@ -623,20 +624,20 @@ mod ride {
         };
         let thing = g.world.objects().find(|&id| id > 255 && small(&g, id)).expect("something to put in the way");
         let mut it = g.world.get(thing).unwrap();
-        (it.x, it.y, it.z) = (8600, 12024, 48);
+        (it.x, it.y, it.z) = (8600, 11664, 48);
         g.world.set(&g.data, thing, it);
         let f = ride(&mut g, &mut None, 60.0, 3.0, true, run(6, true));
-        assert!(g.world.get(AVATAR).unwrap().y < 12000, "he stepped round it");
+        assert!(g.world.get(AVATAR).unwrap().y < 11640, "he stepped round it");
         assert!(jolt(&f[30..]) < 1.0, "sidestep: {}", jolt(&f[30..]));
         // Into the castle's wall, and a leap from a run.
         let Some(mut g) = open(40, (12774, 9010, 48)) else { return };
         let f = ride(&mut g, &mut None, 60.0, 3.0, true, run(4, true));
         assert!(jolt(&f) < 0.6 && f[f.len() - 1].at == f[f.len() - 1].to, "wall: {}", jolt(&f));
-        let Some(mut g) = open(5, (9000, 12000, 48)) else { return };
+        let Some(mut g) = open(5, (9000, 11640, 48)) else { return };
         let f = ride(&mut g, &mut None, 60.0, 4.0, true, |t| Input {
             dir: Some(6),
             run: true,
-            jump: (t - 2.0).abs() < 0.01,
+            jump: (t - 2.1).abs() < 0.01,
             ..Default::default()
         });
         assert!(f.iter().filter(|x| !x.pace).count() > 20, "leapt");

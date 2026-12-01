@@ -240,6 +240,11 @@ impl Game {
                 }
             }
         }
+        // Which foot leads his next step.
+        if let (Some(a), Some(s)) = (&self.avatar, people.get_mut(AVATAR)) {
+            let (k, bit) = u8data::map::actor_flag::FIRST_STEP;
+            s.flags[k] = if a.first_step() { s.flags[k] | bit } else { s.flags[k] & !bit };
+        }
         crate::persist::snapshot(
             &self.data,
             std::iter::once(&self.world).chain(self.visited.values()),

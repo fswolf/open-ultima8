@@ -347,8 +347,13 @@ fn plaques_can_be_read() {
     for (m, p, start, dir) in walks {
         g.put_avatar(m, start);
         run(&mut g, 5, &Input::default());
+        g.avatar.as_mut().unwrap().set_first_step(true); // (the same foot leading each time)
         run(&mut g, 60, &Input { dir: Some(dir), ..Default::default() });
         run(&mut g, 20, &Input::default());
-        assert!(g.can_use(p), "map {m} plaque {p} out of reach");
+        assert!(
+            g.can_use(p),
+            "map {m} plaque {p} out of reach from {:?}",
+            g.world.get(AVATAR).map(|a| (a.x, a.y, a.z))
+        );
     }
 }

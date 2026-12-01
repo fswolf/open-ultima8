@@ -1,7 +1,7 @@
 //! Comparison harness: get game states in and out of the form the DOS original reads, play our
 //! engine headless through scripted steps, and dump states as text that can be diffed against
 //! what the original saved after the same steps. One file per command (`play`, `fuzz` with
-//! `soak`, `talk`, `people`, `attack`, `steal`, `magic`, `dump`); `drive` plays the engine for
+//! `soak`, `talk`, `people`, `attack`, `steal`, `magic`, `moves`, `dump`); `drive` plays the engine for
 //! all of them, `scene` sets up scenes as in the original; the helpers they share are here.
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -21,6 +21,7 @@ mod drive;
 mod dump;
 mod fuzz;
 mod magic;
+mod moves;
 mod people;
 mod play;
 mod scene;
@@ -54,7 +55,9 @@ const USAGE: &str = "usage: u8cmp <cmd> …
                                         strike someone and watch what follows (procs: live processes)
   steal <root> <slot> map=M npc=N [hour=H] [list] [r=600] [shape=S,..] [item=ID,..] [times=K] [how=take|floor]
        [gap=T] [watch=T] [stand=x,y,z] [answer=N] [move=x,y,z] [out=dir] [shots=PREFIX,EVERY] [frames=ID,..]
-                                        take things near someone and watch what follows";
+                                        take things near someone and watch what follows
+  moves <root> <slot> at=x,y,z[,map] dir=D [run|careful] [first=1|0] [ticks=N]
+                                        the Avatar's moves frame by frame for a held facing, and where he ends";
 
 /// A slot number, or ("g") the game in GAMEDAT.
 fn slot(s: &str) -> Option<u32> {
@@ -90,6 +93,7 @@ fn main() {
         "attack" => attack::attack(root, slot(&a[2]), &a[3..]),
         "steal" => steal::steal(root, slot(&a[2]), &a[3..]),
         "magic" => magic::magic(root, slot(&a[2]), &a[3..]),
+        "moves" => moves::moves(root, slot(&a[2]), &a[3..]),
         _ => eprintln!("{USAGE}"),
     }
 }

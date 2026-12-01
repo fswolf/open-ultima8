@@ -103,15 +103,21 @@ impl World {
         flags: u8,
         mover: Option<ObjId>,
     ) -> bool {
-        use u8data::typeflag::flag::{LAND, SEA, SOLID};
+        use u8data::typeflag::flag::SOLID;
         let skip = mover.and_then(|m| self.index(m));
         let solid = gd.typeflags.get(shape).flags & SOLID != 0;
         if solid && self.room(gd, shape, at, skip).0 {
             return false;
         }
-        if flags & exist::FLOATS != 0 {
-            return true;
-        }
+        flags & exist::FLOATS != 0 || self.bearing(gd, shape, at, flags, skip).is_some()
+    }
+
+    /// What bears something of `shape` with its base at `at` (MOTCHECK.ASM's support test): how
+    /// far below the base the nearest top is (0, or up to 9 with [`exist::DROPS`]) of something
+    /// solid under its footprint with a surface it may stand on (land, water, by the flags).
+    /// None: nothing does, or a surface it may not stand on is there.
+    fn bearing(&self, gd: &GameData, shape: u32, at: (i32, i32, i32), flags: u8, skip: Option<usize>) -> Option<i32> {
+        use u8data::typeflag::flag::{LAND, SEA, SOLID};
         // (Surfaces it may not stand on; its footprint turned as `room` turns it.)
         let bad = (if flags & exist::LAND != 0 { 0 } else { LAND }) | (if flags & exist::SEA != 0 { 0 } else { SEA });
         let me = skip.map(|j| &self.entries[j].it);
@@ -121,15 +127,44 @@ impl World {
         let b = Bounds { x0: x - dx, y0: y - dy, z0: z, x1: x, y1: y, z1: z };
         let gap = if flags & exist::DROPS != 0 { 9 } else { 0 };
         let under = self.near(b.x0, b.y0, b.x1, b.y1).filter(|&j| Some(j) != skip).map(|j| &self.entries[j]);
-        let (mut held, mut refused) = (false, false);
+        let (mut held, mut refused) = (None, false);
         for p in
             under.filter(|p| p.present() && !p.marker() && (z - gap..=z).contains(&p.z1) && p.bounds().overlaps_xy(&b))
         {
             let f = gd.typeflags.get(p.it.shape).flags;
             refused |= f & bad != 0;
-            held |= f & SOLID != 0 && f & (LAND | SEA) & !bad != 0;
+            if f & SOLID != 0 && f & (LAND | SEA) & !bad != 0 {
+                held = Some(held.map_or(z - p.z1, |h: i32| h.min(z - p.z1)));
+            }
         }
-        held && !refused
+        held.filter(|_| !refused)
+    }
+
+    /// Where a shift aside of `id` from `from` to `to` (on one level) ends, as the original tests
+    /// it before a step (ANIMPRIM.C initialize, MOTRAK.C's tryMove on land, no step up): one
+    /// move straight there, stopped by anything solid it meets (not what it already stands
+    /// in), onto land at its height or up to 9 lower, where it settles if there's room. None:
+    /// it won't go.
+    pub fn shift_to(
+        &self,
+        gd: &GameData,
+        id: ObjId,
+        from: (i32, i32, i32),
+        to: (i32, i32, i32),
+    ) -> Option<(i32, i32, i32)> {
+        let i = self.index(id)?;
+        let e = &self.entries[i];
+        let b = e.bounds().shifted(from.0 - e.it.x, from.1 - e.it.y, from.2 - e.it.z);
+        let inside: Vec<usize> =
+            self.near(b.x0, b.y0, b.x1, b.y1).filter(|&j| j != i && self.entries[j].bounds().overlaps(&b)).collect();
+        let n = (to.0 - from.0).abs().max((to.1 - from.1).abs()).max(1);
+        let at = |k: i32| (from.0 + (to.0 - from.0) * k / n, from.1 + (to.1 - from.1) * k / n, from.2);
+        if (1..=n).any(|k| self.blocker(gd, e.it.shape, at(k), from.2, i, &inside).is_some()) {
+            return None;
+        }
+        let gap = self.bearing(gd, e.it.shape, to, exist::LAND | exist::DROPS, Some(i))?;
+        let low = (to.0, to.1, to.2 - gap);
+        Some(if gap > 0 && !self.room(gd, e.it.shape, low, Some(i)).0 { low } else { to })
     }
 
     /// The first solid thing in the way of something of `shape` moving to `at` from height

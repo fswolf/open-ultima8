@@ -125,7 +125,7 @@ out, the faster you go.
 
 | Mouse | Does |
 |---|---|
-| hold **right** | move towards the pointer (measured from the Avatar's feet), at the original's pace. Short arrow: careful steps (at an edge he teeters; the next step that way goes over), medium: walk, long: run (from the second step). Pointing well round, he turns about first, looking over his shoulder |
+| hold **right** | move the way the pointer points from where he stands, at the original's pace. Close to him: careful steps (at an edge he teeters; the next step that way goes over), at the view's edge: run (from the second step), between: walk, as in the original. Pointing well round, he turns about first, looking over his shoulder |
 | tap **right** | one step (careful with a short arrow), or turn to face the pointer |
 | **both buttons** | jump. Standing: onto what's in front if it's in reach; short arrow: straight up; else towards the pointer, landing on it if it's something to stand on and he's strong enough, otherwise just a shrug. Running: a running leap. Leaping into a wall can hurt (running into one doesn't: he tries a slower move, or a little to the side, and else stops) |
 | keep **right** held as you fall | you may catch a ledge: **both buttons** pull up, letting go of **right** drops |

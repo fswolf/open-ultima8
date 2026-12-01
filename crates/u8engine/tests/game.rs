@@ -40,6 +40,49 @@ fn changing_map_stops_scripts() {
     );
 }
 
+/// GitHub issue: after reading Bentic's journal and the arrest, the screen stayed black on the
+/// docks. The journal's script (LOGBOOK) fades to black and sends the Avatar to map 3
+/// (teleportToEgg), then starts the execution (LOGBOOK2), which fades back in. Both have set
+/// their item to nothing (set info) so the map change doesn't end them: the original ends
+/// only the processes of what's on the map it leaves (ITEMCACH.C dumpMapLevel). We ended them
+/// all. Both answers to the guard play through: back from black on the docks, no script
+/// errors, and the Avatar let go at the end.
+#[test]
+#[ignore]
+fn the_arrest_goes_on_to_the_docks_after_the_fade() {
+    use u8engine::usecode::{event, UiEvent};
+    for answer in 0..2 {
+        let Some(mut g) = saved(2) else { return };
+        g.vm().unwrap().set_global_bits(0x5b, 1, 1); // toranDead
+        g.vm().unwrap().set_global_bits(0x5f, 1, 1); // benticCacked: the journal appears
+        g.put_avatar(40, (3700, 4850, 0));
+        (0..40).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
+        let book = g.world.objects().find(|&id| g.world.get(id).unwrap().shape == 607).expect("the journal");
+        g.trigger(book, event::USE);
+        let (mut docks, mut lit) = (None, false);
+        for t in 0..30 * 180 {
+            g.update(1.0 / 30.0, &Input::default());
+            for e in g.take_events() {
+                let vm = g.vm().unwrap();
+                match e {
+                    UiEvent::Bark { pid, .. } | UiEvent::Read { pid, .. } => vm.finish(pid, 0),
+                    UiEvent::Ask { pid, options, .. } => {
+                        let k = if options[0].starts_with("I'll") { answer } else { 0 };
+                        vm.answer(pid, &options, k)
+                    }
+                    _ => {}
+                }
+            }
+            docks = docks.or((g.map() == 3).then_some(t));
+            lit |= docks.is_some_and(|d| t < d + 30 * 20) && g.vm().unwrap().fade.matrix()[0] == 0x800;
+        }
+        assert!(docks.is_some(), "answer {answer}: sent to the docks");
+        assert!(lit, "answer {answer}: and the screen comes back");
+        assert!(!g.in_stasis(), "answer {answer}: he's let go at the end");
+        assert_eq!(g.vm().unwrap().errors, 0);
+    }
+}
+
 #[test]
 #[ignore]
 fn teleporters_round_trip_and_keep_map_state() {
@@ -702,15 +745,17 @@ fn careful_steps_are_slow() {
         (a.x - start.x).abs().max((a.y - start.y).abs())
     };
     // A way with room to walk for 3 s.
-    let dir = (0..8).find(|&d| went(false, d) > 300).expect("room to walk");
+    let dir = (0..8).find(|&d| went(false, d) > 600).expect("room to walk");
     let (walk, careful) = (went(false, dir), went(true, dir));
     assert!((100..=180).contains(&careful), "careful: {careful} units in 3 s (DOS 141)");
     assert!(walk > 3 * careful, "walking: {walk}");
 }
 
-/// Walking off a ledge (ANIMPRIM.C): a walk that would go over is tried as something slower, so
-/// he steps off carefully; and going over, he carries on the way he was going as he falls
-/// (checkGravity hurls him with the frame's move), landing out from the foot of it, not at it.
+/// Walking off a ledge (ANIMPRIM.C): a walk that would go over is tried as something slower
+/// and turned and shifted, and when nothing else plays out he makes the walk asked and goes over
+/// (initialize: the move asked, tested once more, falls); going over, he carries on the way he
+/// was going as he falls (checkGravity hurls him with the frame's move), landing out from the
+/// foot of it, not at it.
 #[test]
 #[ignore]
 fn walking_off_a_ledge_carries_him_out_as_he_falls() {
@@ -733,7 +778,7 @@ fn walking_off_a_ledge_carries_him_out_as_he_falls() {
         }
     }
     let off = path.iter().position(|&(_, z)| z < a.z + 96).expect("fell");
-    assert!(acts[..off].ends_with(&[action::STEP]), "walked up, stepped off: {acts:?}");
+    assert!(acts[..off].ends_with(&[action::WALK]), "walked off: {acts:?}");
     let mid = path.iter().position(|&(_, z)| z < a.z + 48).unwrap();
     assert!(path[mid].0 > path[off].0, "still going east halfway down: {path:?}");
     assert!(path.last().unwrap().0 - x > 32, "landed out from the foot: {path:?}");

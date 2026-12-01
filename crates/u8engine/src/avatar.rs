@@ -78,12 +78,8 @@ struct Act {
     struck: bool,
     /// A standing jump met something: it goes on up and down where it is.
     stopped: bool,
-    /// A careful step over the edge he teetered at (no sliding along it).
-    over: bool,
     /// A jump aimed at a point (ANIMCLAS.C's StandingLeap).
     leap: Option<Leap>,
-    /// A shift aside eased into some of its frames' moves (`acts::Drift`).
-    drift: acts::Drift,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -164,9 +160,6 @@ pub struct Avatar {
     bump: Option<bool>,
     /// Sounds of the frames shown since last asked (a footstep: running?).
     sounds: Vec<(u16, Option<bool>)>,
-    /// The last action other than standing failed (the original's NPCDATA flag 0x1B bit 0x04):
-    /// a walk, run or step that can't go then only stands.
-    failed: bool,
     /// Time left over from an action that ended with nothing queued after it (seconds, 0 or
     /// less), for the next one the held button starts in the same update.
     spare: Option<f32>,
@@ -215,6 +208,8 @@ impl Avatar {
     pub fn new(gd: &GameData, world: &World) -> Option<Self> {
         let it = world.get(world.avatar()?)?;
         let saved = gd.npcdata.as_deref().and_then(|d| u8data::map::npc_dir(d, AVATAR as usize));
+        let (k, bit) = u8data::map::actor_flag::FIRST_STEP;
+        let npc = gd.npcdata.as_deref().and_then(|d| u8data::map::npc_stats(d, AVATAR as usize));
         let dir = facing(gd, &it).or(saved).unwrap_or(3);
         let combat = world.in_combat(AVATAR);
         let stand = if combat { action::COMBAT_STAND } else { action::STAND };
@@ -223,7 +218,7 @@ impl Avatar {
             act: None,
             then: VecDeque::new(),
             last: (stand, dir),
-            first: false,
+            first: npc.is_some_and(|s| s.flags[k] & bit != 0), // (which foot leads, as saved)
             glide: None,
             slip: None,
             combat,
@@ -243,10 +238,17 @@ impl Avatar {
             fling: (0, 0, 0),
             bump: None,
             sounds: vec![],
-            failed: false,
             spare: None,
             strength: 0,
         })
+    }
+
+    /// Does a walk's first half come next (NPCDATA 0x2F bit 0x04, kept in saves)?
+    pub fn first_step(&self) -> bool {
+        self.first
+    }
+    pub fn set_first_step(&mut self, first: bool) {
+        self.first = first;
     }
 
     /// The action it's showing (walking, a swing, the combat stance…).
