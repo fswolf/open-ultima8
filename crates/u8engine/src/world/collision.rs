@@ -275,23 +275,70 @@ impl World {
     pub fn sweep(&mut self, gd: &GameData, id: ObjId, to: (i32, i32, i32)) -> Option<(ObjId, u8)> {
         let i = self.index(id)?;
         let mut it = self.entries[i].it;
-        let (from, shape) = ((it.x, it.y, it.z), it.shape);
-        let d = (to.0 - from.0, to.1 - from.1, to.2 - from.2);
-        let steps = (d.0.abs().max(d.1.abs()).max(d.2.abs()) + 7) / 8;
-        let mut at = from;
-        let mut stopped = None;
         // What it starts inside doesn't stop it (ScummVM: a thing thrown from the thrower's middle).
         let b = self.entries[i].bounds();
         let inside: Vec<usize> =
             self.near(b.x0, b.y0, b.x1, b.y1).filter(|&j| j != i && self.entries[j].bounds().overlaps(&b)).collect();
+        let (at, stopped) = self.sweep_from(gd, it.shape, i, (it.x, it.y, it.z), to, &inside);
+        (it.x, it.y, it.z) = at;
+        self.set(gd, id, it);
+        stopped.map(|(j, dirs)| (self.ids[j], dirs))
+    }
+
+    /// A test throw (GRAVITY.C, a flight given a target, as WORLD.C asks before a throw):
+    /// something of `shape` leaving `from` at `v` a tick, pulled down by `gravity`, until it
+    /// runs into anything (the ground too) or comes within 50 of `to` (the three distances
+    /// added), for at most 200 ticks; `skip` (the thing itself, wherever it is) left out.
+    /// Where it ends; nothing moves.
+    pub fn test_flight(
+        &self,
+        gd: &GameData,
+        (shape, skip): (u32, ObjId),
+        from: (i32, i32, i32),
+        mut v: (i32, i32, i32),
+        gravity: i32,
+        to: (i32, i32, i32),
+    ) -> (i32, i32, i32) {
+        let skip = self.index(skip).unwrap_or(usize::MAX);
+        let mut at = from;
+        for _ in 0..200 {
+            if (at.0 - to.0).abs() + (at.1 - to.1).abs() + (at.2 - to.2).abs() < 50 {
+                break;
+            }
+            let next = (at.0 + v.0, at.1 + v.1, at.2 + v.2);
+            v.2 -= gravity;
+            let (end, hit) = self.sweep_from(gd, shape, skip, at, (next.0, next.1, next.2.max(0)), &[]);
+            at = end;
+            if hit.is_some() || next.2 < 0 {
+                break;
+            }
+        }
+        at
+    }
+
+    /// [`sweep`](Self::sweep) for something of `shape` at `from` (entry `skip`, what it's
+    /// `inside` left out): where it gets to, and what stopped it and how (entry, axes).
+    fn sweep_from(
+        &self,
+        gd: &GameData,
+        shape: u32,
+        i: usize,
+        from: (i32, i32, i32),
+        to: (i32, i32, i32),
+        inside: &[usize],
+    ) -> ((i32, i32, i32), Option<(usize, u8)>) {
+        let d = (to.0 - from.0, to.1 - from.1, to.2 - from.2);
+        let steps = (d.0.abs().max(d.1.abs()).max(d.2.abs()) + 7) / 8;
+        let mut at = from;
+        let mut stopped = None;
         for k in 1..=steps.max(1) {
             let q = (from.0 + d.0 * k / steps.max(1), from.1 + d.1 * k / steps.max(1), from.2 + d.2 * k / steps.max(1));
-            if let Some(j) = self.blocker(gd, shape, q, at.2, i, &inside) {
+            if let Some(j) = self.blocker(gd, shape, q, at.2, i, inside) {
                 // Which way(s) the move ran into it.
                 let dirs = [(q.0, at.1, at.2), (at.0, q.1, at.2), (at.0, at.1, q.2)]
                     .iter()
                     .enumerate()
-                    .filter(|&(_, &p)| p != at && self.blocker(gd, shape, p, at.2, i, &inside).is_some())
+                    .filter(|&(_, &p)| p != at && self.blocker(gd, shape, p, at.2, i, inside).is_some())
                     .fold(0u8, |m, (k, _)| m | 1 << k);
                 let dirs = if dirs == 0 { 7 } else { dirs };
                 // Coming down onto it: settle on its top, not short of it.
@@ -299,18 +346,22 @@ impl World {
                 if dirs & 4 != 0
                     && d.2 < 0
                     && (q.2..=at.2).contains(&top)
-                    && self.blocker(gd, shape, (at.0, at.1, top), top, i, &inside).is_none()
+                    && self.blocker(gd, shape, (at.0, at.1, top), top, i, inside).is_none()
                 {
                     at.2 = top;
                 }
-                stopped = Some((self.ids[j], dirs));
+                stopped = Some((j, dirs));
                 break;
             }
             at = q;
         }
-        (it.x, it.y, it.z) = at;
-        self.set(gd, id, it);
-        stopped
+        (at, stopped)
+    }
+
+    /// Is there room for something of `shape` with its base at `at`, nothing solid there
+    /// (MOTRAK.C can_create), `skip` (the thing itself) left out?
+    pub fn free_at(&self, gd: &GameData, shape: u32, at: (i32, i32, i32), skip: ObjId) -> bool {
+        !self.room(gd, shape, at, self.index(skip)).0
     }
 
     /// (Something solid in the way, something to rest on) for `shape` at `at`, ignoring entry `skip`.

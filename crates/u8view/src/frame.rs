@@ -244,12 +244,13 @@ impl App {
             UiEvent::Music(n) => a.play_track(*n as usize),
             UiEvent::Victory => a.fanfare(),
             UiEvent::Bark { item, text, .. } => {
-                // Titans, statues and the Guardian have recorded lines (SOUND/E<shape>.FLX).
-                let shape = match self.game.world.get(*item) {
-                    Some(it) => it.shape,
-                    None if *item == ui::GUARDIAN => ui::GUARDIAN as u32,
-                    None => 0,
-                };
+                // Titans, statues and the Guardian have recorded lines (SOUND/E<shape>.FLX). 666
+                // is always the Guardian, heard from nowhere in particular (DSFXMAN.C
+                // playSpeech), whatever ours numbers 666 on the map.
+                if *item == ui::GUARDIAN {
+                    return a.speak(ui::GUARDIAN as u32, text, 0);
+                }
+                let shape = self.game.world.get(*item).map_or(0, |it| it.shape);
                 if !self.game.world.same_floor(AVATAR, *item) {
                     return None; // (not heard from another storey)
                 }

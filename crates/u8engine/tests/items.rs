@@ -284,6 +284,66 @@ fn things_out_of_reach_are_thrown() {
     assert!(went > 300, "it flew ({went} units)");
 }
 
+/// The stone hut in the cemetery (map 5), the Avatar at `at` and a torch (568) at `torch`.
+fn hut(at: (i32, i32, i32), torch: (i32, i32, i32)) -> Option<(Game, u16)> {
+    let mut g = game(40)?;
+    g.put_avatar(5, at);
+    let a = g.world.get(AVATAR)?;
+    g.world.set(&g.data, AVATAR, Item { x: at.0, y: at.1, z: at.2, ..a });
+    let t = g.world.add(&g.data, Item { shape: 568, x: torch.0, y: torch.1, z: torch.2, ..Default::default() }, true);
+    Some((g, t))
+}
+
+/// No throwing or putting things through walls (claude/throw-walls.md, measured in DOS: red
+/// cross, the torch stays). Out of reach, a throw goes only if a test throw from beside the
+/// Avatar gets within 50 of the spot (WORLD.C dragItem, MISSILE.C isPathClear); within reach,
+/// only where it fits (on a wall top under the roof it doesn't).
+#[test]
+#[ignore]
+fn no_throwing_or_putting_things_through_walls() {
+    use u8engine::{DropKind, Place};
+    let torch = (6360, 22820, 48);
+    let Some((mut g, t)) = hut((6300, 22720, 48), torch) else { return };
+    let here = |g: &Game| g.world.get(t).map(|i| (i.x, i.y, i.z));
+    // T1 to T3: a wall top, the grass outside, a spot past the wall.
+    for to in [(6220, 22980, 88), (6742, 22642, 48), (6510, 22650, 64)] {
+        assert_eq!(g.drop_kind(t, Place::Map(to)), DropKind::Refused, "to {to:?}");
+        assert!(g.move_item(t, Place::Map(to)).is_err(), "to {to:?}");
+        (0..60).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
+        assert_eq!(here(&g), Some(torch), "to {to:?}");
+    }
+    // T6: onto the stairs' steps inside, within reach, still goes.
+    assert_eq!(g.move_item(t, Place::Map((6234, 22830, 64))), Ok(()));
+    assert_eq!(here(&g), Some((6234, 22830, 64)));
+    // T4: from the stairs, a wall top of the hut (shape 41, top 88; ours put it on the roof).
+    let Some((g, t)) = hut((6200, 22600, 64), torch) else { return };
+    let walls = g.world.area(6200, 22600, 400).into_iter().filter_map(|id| g.world.index(id).map(|i| g.world.entry(i)));
+    let tops: Vec<_> =
+        walls.filter(|e| e.it.shape == 41 && e.bounds().z1 == 88).map(|e| (e.it.x - 16, e.it.y - 16, 88)).collect();
+    assert!(!tops.is_empty(), "the hut's walls");
+    for to in tops {
+        assert_eq!(g.drop_kind(t, Place::Map(to)), DropKind::Refused, "to {to:?}");
+    }
+}
+
+/// T5: a throw across open ground still lands at its target (the scatter aside); one at the
+/// hut's wall from outside in the open is refused.
+#[test]
+#[ignore]
+fn throws_in_the_open_still_go() {
+    use u8engine::{DropKind, Place};
+    let at = (6742, 22642, 48);
+    let Some((mut g, t)) = hut(at, (at.0 + 64, at.1, 48)) else { return };
+    g.stats.get_mut(AVATAR).unwrap().dex = 30; // (as little scatter as there is: 20)
+    assert_eq!(g.drop_kind(t, Place::Map((6360, 22820, 48))), DropKind::Refused, "into the hut");
+    let open = [(400, 0), (0, 400), (0, -400), (300, 300), (-300, -300)].map(|(dx, dy)| (at.0 + dx, at.1 + dy, 48));
+    let to = open.into_iter().find(|&p| g.drop_kind(t, Place::Map(p)) == DropKind::Throw).expect("open ground");
+    assert_eq!(g.move_item(t, Place::Map(to)), Ok(()));
+    (0..150).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
+    let c = g.world.get(t).unwrap();
+    assert!((c.x - to.0).abs() + (c.y - to.1).abs() < 120, "landed at {:?}, aimed at {to:?}", (c.x, c.y, c.z));
+}
+
 #[test]
 #[ignore]
 fn chest_traps_go_off_and_lock_markers_dont() {
@@ -470,10 +530,13 @@ fn the_avatar_turns_to_what_it_puts_down() {
     g.update(1.0 / 30.0, &Input::default());
     assert_eq!((face(&g), g.world.get(pile).unwrap().quality), (Some(d), 6), "merged");
     let coin = pile;
-    // Thrown, it turns the way it threw.
-    let far = [(2, (600, 0)), (4, (0, 600)), (6, (-600, 0)), (0, (0, -600))]
+    // Thrown, it turns the way it threw. (Not as far as 600: the arc would meet the hall's
+    // ceiling at 88, and the test throw refuses it.)
+    let far = [(2, (300, 0)), (4, (0, 300)), (6, (-300, 0)), (0, (0, -300))]
         .into_iter()
-        .find(|&(d, (dx, dy))| Some(d) != face(&g) && g.world.fits(&g.data, coin, (a.x + dx, a.y + dy, a.z)))
+        .find(|&(d, (dx, dy))| {
+            Some(d) != face(&g) && g.drop_kind(coin, Place::Map((a.x + dx, a.y + dy, a.z))) == u8engine::DropKind::Throw
+        })
         .expect("somewhere far");
     g.move_item(coin, Place::Map((a.x + far.1 .0, a.y + far.1 .1, a.z))).unwrap();
     g.update(1.0 / 30.0, &Input::default());
@@ -553,7 +616,8 @@ fn a_weapon_swap_needs_room_in_the_pack() {
 }
 
 /// What a drop would do, shown while dragging (WORLD.C dragItem): put down near the Avatar, thrown
-/// out of reach, refused where it won't go (a bag into itself, farther than it can be thrown).
+/// out of reach, refused where it won't go (a bag into itself, farther than it can be thrown, a
+/// throw whose arc would meet the hall's ceiling at 88).
 #[test]
 #[ignore]
 fn a_drop_says_whether_it_puts_throws_or_wont() {
@@ -563,7 +627,8 @@ fn a_drop_says_whether_it_puts_throws_or_wont() {
     let dagger = *g.world.contents(pack).iter().find(|&&id| g.world.get(id).unwrap().shape == 418).unwrap();
     let av = g.world.get(AVATAR).unwrap();
     assert_eq!(g.drop_kind(dagger, Place::Map((av.x + 96, av.y, av.z))), DropKind::Put);
-    assert_eq!(g.drop_kind(dagger, Place::Map((av.x + 600, av.y, av.z))), DropKind::Throw);
+    assert_eq!(g.drop_kind(dagger, Place::Map((av.x + 300, av.y, av.z))), DropKind::Throw);
+    assert_eq!(g.drop_kind(dagger, Place::Map((av.x + 600, av.y, av.z))), DropKind::Refused);
     // (Too far to throw: speed × 2 × speed / gravity, speed 64 − weight + STR; MISSILE.C.)
     assert_eq!(g.drop_kind(dagger, Place::Map((av.x + 5000, av.y, av.z))), DropKind::Refused);
     assert_eq!(g.drop_kind(pack, Place::Into { container: pack, at: (10, 10) }), DropKind::Refused);

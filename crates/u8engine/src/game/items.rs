@@ -121,9 +121,10 @@ impl Game {
         gap(b.x0, b.x1, x).max(gap(b.y0, b.y1, y)).max(gap(b.z0, b.z1, z)) <= REACH
     }
 
-    /// Throw `id` at a spot out of reach (ScummVM's DropItem and MissileTracker): from over the
-    /// Avatar's head, as hard as 64 − its weight + STR allows, off by up to 4 × (30 − DEX) (20 at
-    /// least), and gravity brings it down; it lands with its contact events.
+    /// Throw `id` at a spot out of reach (ScummVM's DropItem and MissileTracker): from beside
+    /// the Avatar ([`throw_from`](Self::throw_from)), as hard as 64 − its weight + STR allows,
+    /// off by up to 4 × (30 − DEX) (20 at least), and gravity brings it down; it lands with its
+    /// contact events.
     fn fling(&mut self, id: ObjId, at: (i32, i32, i32), l: Lifted) {
         for o in l.touching {
             self.trigger(o, event::RELEASE);
@@ -131,7 +132,7 @@ impl Game {
         for o in l.resting {
             self.fall(o);
         }
-        let Some((from, speed)) = self.throw_from(id) else { return };
+        let Some((from, speed)) = self.throw_from(id, at) else { return };
         self.world.move_to_map(&self.data, id, from);
         self.keep(id);
         self.trigger(id, event::JUST_MOVED);
@@ -143,12 +144,24 @@ impl Game {
         self.hurl(id, missile(from, to, speed, THROW_GRAVITY).0, THROW_GRAVITY, None);
     }
 
-    /// Where the Avatar throws `id` from (its middle) and how hard (64 − its weight + STR).
-    fn throw_from(&self, id: ObjId) -> Option<((i32, i32, i32), i32)> {
-        let (a, i) = (self.world.get(AVATAR)?, self.world.index(AVATAR)?);
+    /// Where the Avatar throws `id` at `to` from and how hard (64 − its weight + STR): beside
+    /// him on the side towards `to` (the way it's farther), centred on him the other way, half
+    /// his height up (WORLD.C dragItem).
+    fn throw_from(&self, id: ObjId, to: (i32, i32, i32)) -> Option<((i32, i32, i32), i32)> {
+        let (a, it) = (self.world.get(AVATAR)?, self.world.get(id)?);
         let str = self.stats.get(AVATAR).map_or(10, |s| s.str as i32);
         let weight = (equip::weight(&self.data, &self.world, id) / 10) as i32;
-        Some(((a.x, a.y, a.z + (self.world.entry(i).z1 - a.z) / 2), (64 - weight + str).max(1)))
+        let ((ax, ay, az), (ix, iy, _)) =
+            (self.data.typeflags.get(a.shape).dims(), self.data.typeflags.get(it.shape).dims());
+        let mut from = (a.x, a.y, a.z + (az >> 1));
+        if (to.0 - a.x).abs() > (to.1 - a.y).abs() {
+            from.0 += if to.0 > a.x { ix } else { -ax };
+            from.1 += (iy - ay) >> 1;
+        } else {
+            from.1 += if to.1 > a.y { iy } else { -ay };
+            from.0 += (ix - ax) >> 1;
+        }
+        Some((from, (64 - weight + str).max(1)))
     }
 
     /// The Avatar turns to `id` (on the map), or the spot it threw something at (box centre to
@@ -188,13 +201,24 @@ impl Game {
                 equip::has_room(&self.data, w, id, container, true)?;
                 self.check_load(id, container)?;
             }
-            Place::Map(at) => {
-                // (Out of reach it's thrown, if it can be thrown that far: WORLD.C dragItem.)
-                if self.reaches(at) && !self.world.fits(&self.data, id, at) {
+            // Within reach: room there. (WORLD.C asks canReach with the spot too, but that line
+            // starts inside the Avatar, who is its target: DOS puts things past a stair step in
+            // the way, so it's taken as always clear.)
+            Place::Map(at) if self.reaches(at) => {
+                if !w.fits(&self.data, id, at) {
                     return Err("It won't fit there.");
                 }
-                let throw = self.throw_from(id).map(|(from, speed)| missile(from, at, speed, THROW_GRAVITY).1);
-                if !self.reaches(at) && throw == Some(false) {
+            }
+            // Out of reach it's thrown (WORLD.C dragItem): from where it can be beside the
+            // Avatar, in range, and only if a test throw (MISSILE.C isPathClear) gets within
+            // 50 of the spot.
+            Place::Map(at) => {
+                let shape = w.get(id).ok_or("It's gone.")?.shape;
+                let (from, speed) = self.throw_from(id, at).ok_or("It won't go there.")?;
+                let (v, in_range) = missile(from, at, speed, THROW_GRAVITY);
+                let near = |e: (i32, i32, i32)| (e.0 - at.0).abs() + (e.1 - at.1).abs() + (e.2 - at.2).abs() < 50;
+                let there = || near(w.test_flight(&self.data, (shape, id), from, v, THROW_GRAVITY, at));
+                if !w.free_at(&self.data, shape, from, id) || !in_range || !there() {
                     return Err("It won't go there.");
                 }
             }

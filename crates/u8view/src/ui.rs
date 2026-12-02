@@ -25,8 +25,10 @@ const BARK_HEIGHT: u32 = 55;
 /// Notices from the viewer itself.
 const SPEECH_FONT: usize = 8;
 
-/// The Guardian's voice: the scripts bark it from object 666, which isn't on any map. (ScummVM
-/// makes him an actor of shape 666 to do it: his recorded lines are SOUND/E666.FLX.)
+/// The Guardian's voice: the scripts bark it from object 666, which the original keeps off the
+/// maps (ITEM.C bark, DSFXMAN.C playSpeech); ours numbers a map's things from 256, so 666 may
+/// be one, and is taken as the Guardian whatever it is. (ScummVM makes him an actor of shape
+/// 666: his recorded lines are SOUND/E666.FLX.)
 pub const GUARDIAN: u16 = 666;
 
 /// Who speaks in which colour, as in the original (ScummVM's BarkGump): the colour goes with the

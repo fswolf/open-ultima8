@@ -592,6 +592,7 @@ mod tests {
         let f = u8data::find_file(Path::new(&dir), &format!("SOUND/E{}.FLX", crate::ui::GUARDIAN)).unwrap();
         let p = sound::phrases(&Flex::parse(std::fs::read(f).unwrap()).unwrap());
         assert!(!match_phrases(&p, "I -really- do appreciate your plight, Avatar. ").is_empty(), "{p:?}");
+        assert!(!match_phrases(&p, "he he he he ").is_empty(), "his laugh (GASP's eggs): {p:?}");
     }
 
     #[test]

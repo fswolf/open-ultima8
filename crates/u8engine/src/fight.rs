@@ -394,7 +394,7 @@ impl Game {
     }
 
     /// Can `id` fight `t`: someone else, alive (and not fooling the undead), in the fast area?
-    fn fair_game(&self, id: ObjId, t: ObjId) -> bool {
+    pub(crate) fn fair_game(&self, id: ObjId, t: ObjId) -> bool {
         let Some(it) = self.world.get(t) else { return false };
         let Some(s) = self.stats.get(t).filter(|_| it.npc != 0 && t != id) else { return false };
         let sees_through = self.defence_type(id) & crate::combat::dmg::UNDEAD != 0

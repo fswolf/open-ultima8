@@ -296,6 +296,10 @@ impl App {
             // Speech goes over the thing speaking: on the map, or in an open window.
             // (ScummVM's ItemRelativeGump.)
             let rect_of = |id| {
+                let middle = Some([vw as i32 / 2, vh as i32 - 8, 0, 0]);
+                if id == ui::GUARDIAN {
+                    return middle; // (whatever ours numbers 666 on the map: see `ui::GUARDIAN`)
+                }
                 // In an open window: over it there (on the overlay).
                 if world.container(id).is_some() {
                     if let Some(r) = art.as_ref().and_then(|a| windows.item_rect(gd, a, world, id)) {
@@ -306,7 +310,7 @@ impl App {
                 let id = world.root(id);
                 if world.get(id).is_none() || world.is_void(id) {
                     // Nobody to stand over (the Guardian): low in the middle, its bottom 8 up.
-                    return Some([vw as i32 / 2, vh as i32 - 8, 0, 0]);
+                    return middle;
                 }
                 if !world.same_floor(AVATAR, id) {
                     return None; // (nor seen from another storey)
