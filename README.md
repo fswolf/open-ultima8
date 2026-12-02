@@ -143,6 +143,7 @@ out, the faster you go.
 | **C** | weapon out / away |
 | **1-9** | pick a reply |
 | **I / Z** | backpack / paperdoll (equipment and stats) |
+| **K** | use the keyring you carry, wherever it is in your bags |
 | **J** | the diary, to save (Esc → Read Diary loads) |
 | **Esc** | the game menu; first puts away pages and speech |
 | **Backspace** | put away pages and speech |

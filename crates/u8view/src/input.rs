@@ -16,6 +16,8 @@ pub enum Command {
     Diary,
     /// I: the backpack.
     Backpack,
+    /// K: use the keyring he carries.
+    Keyring,
     /// Z: the Avatar's paperdoll (what it wears and carries).
     Paperdoll,
     /// C: weapon out (combat stance) or away.
@@ -75,6 +77,7 @@ pub fn bind(k: KeyCode, m: Mods) -> Option<Command> {
         KeyCode::Backspace => Close,
         KeyCode::KeyJ => Diary,
         KeyCode::KeyI => Backpack,
+        KeyCode::KeyK => Keyring,
         KeyCode::KeyZ => Paperdoll,
         KeyCode::KeyC => Combat,
         KeyCode::Space => Jump,

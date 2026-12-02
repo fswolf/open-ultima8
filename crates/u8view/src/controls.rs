@@ -440,6 +440,23 @@ impl App {
         }
     }
 
+    /// Use the first thing of `shape` the Avatar carries, looking into each bag as it comes
+    /// (WORLD.C: K for the keyring), as if double-clicked.
+    pub(super) fn use_carried(&mut self, shape: u32) {
+        if self.game.in_stasis() {
+            return; // (WORLD.C: not while a script holds him)
+        }
+        let w = &self.game.world;
+        let mut todo: Vec<ObjId> = w.contents(AVATAR).into_iter().rev().collect();
+        while let Some(id) = todo.pop() {
+            if w.get(id).is_some_and(|it| it.shape == shape) {
+                self.game.trigger(id, event::USE);
+                return;
+            }
+            todo.extend(w.contents(id).into_iter().rev());
+        }
+    }
+
     pub(super) fn right_button(&mut self, down: bool) {
         self.right = down;
         if down && self.targeting.is_some() {
@@ -708,6 +725,34 @@ mod tests {
     fn floor_by_avatar(a: &App, dx: i32, dy: i32) -> (i32, i32) {
         let av = a.game.world.get(AVATAR).unwrap();
         u8render::project(av.x + dx, av.y + dy, av.z)
+    }
+
+    /// K uses the keyring he carries, wherever in his bags (WORLD.C): its script asks for a
+    /// target. Without one, nothing.
+    #[test]
+    #[ignore]
+    fn k_uses_the_keyring() {
+        let Some((mut a, pack, _)) = carrying() else { return assert!(std::env::var("U8_DATA").is_err()) };
+        let carried = |a: &App| {
+            let (w, mut todo, mut found) = (&a.game.world, vec![AVATAR], vec![]);
+            while let Some(id) = todo.pop() {
+                todo.extend(w.contents(id));
+                found.extend(w.get(id).filter(|it| it.shape == 79).map(|_| id));
+            }
+            found
+        };
+        assert_eq!(carried(&a).len(), 1, "save 2's keyring");
+        carried(&a).into_iter().for_each(|id| a.game.world.remove(id));
+        a.command(Command::Keyring);
+        tick(&mut a, 10);
+        assert!(a.targeting.is_none(), "none carried, nothing");
+        let w = &a.game.world;
+        let bag = w.contents(pack).into_iter().find(|&id| w.get(id).is_some_and(|it| it.shape == 529));
+        let ring = u8data::map::Item { shape: 79, ..Default::default() };
+        a.game.world.add_inside(&a.game.data, ring, bag.expect("the bag in the pack"));
+        a.command(Command::Keyring);
+        tick(&mut a, 10);
+        assert!(a.targeting.is_some(), "the keyring's asking what to open");
     }
 
     /// The thing's held where it was grabbed (WORLD.C prePreDragItem): dropped in the pack, the
