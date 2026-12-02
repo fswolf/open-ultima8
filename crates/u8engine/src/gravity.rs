@@ -252,10 +252,20 @@ impl Game {
             let damage = if height < KILL_FROM { (height - 72) / 4 } else { s.hp as i32 };
             self.receive_hit(id, 0, dir, damage, dmg::FALLING | dmg::PIERCE);
             self.sfx(51, 0);
+        } else if self.world.last_anim(id) == action::DIE {
+            // (Dying, it dies on: GravityTracker's end.)
         } else if id == crate::world::AVATAR {
+            self.world.stop_acting(&self.data, id); // (a script's action of his ends)
             self.avatar.as_mut().map(crate::avatar::Avatar::land);
         } else {
-            self.world.play(&self.data, id, action::LAND, dir);
+            // What it was acting out ends; it lands (and, fighting, takes its stance).
+            self.world.stop_acting(&self.data, id);
+            let land = self.world.play(&self.data, id, action::LAND, dir).is_some();
+            match self.world.in_combat(id) {
+                true if land => self.world.then_play(id, action::COMBAT_STAND, dir),
+                true => _ = self.world.play(&self.data, id, action::COMBAT_STAND, dir),
+                false => {}
+            }
         }
     }
 

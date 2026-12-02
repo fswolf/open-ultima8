@@ -13,7 +13,7 @@ fn scripted_walks_arrive_or_give_up() {
     let mut w = Walk::new(1, AVATAR, (start.x + 120, start.y + 90, start.z), 0);
     let done = (0..600).find_map(|_| {
         let r = w.step(&g.data, &mut g.world);
-        g.world.tick_acting(&g.data);
+        g.world.tick_acting(&g.data, &[]);
         r
     });
     assert_eq!(done, Some(true));
@@ -24,7 +24,7 @@ fn scripted_walks_arrive_or_give_up() {
     assert_eq!(
         (0..2000).find_map(|_| {
             let r = w.step(&g.data, &mut g.world);
-            g.world.tick_acting(&g.data);
+            g.world.tick_acting(&g.data, &[]);
             r
         }),
         Some(false)
@@ -89,7 +89,7 @@ fn walkers_route_around_walls() {
     assert_eq!(
         (0..3000).find_map(|_| {
             let r = w.step(&g.data, &mut g.world);
-            g.world.tick_acting(&g.data);
+            g.world.tick_acting(&g.data, &[]);
             r
         }),
         Some(true),
@@ -281,7 +281,7 @@ fn walkers_step_as_their_walk_animates() {
             if let Some((act, _, k)) = g.world.acting(id) {
                 assert!(act != action::WALK || k != 0, "shape {} showed frame 0 mid-walk", it.shape);
             }
-            g.world.tick_acting(&g.data);
+            g.world.tick_acting(&g.data, &[]);
             let it = g.world.get(id).unwrap();
             if r.is_none() {
                 if Some((it.frame, it.x, it.y)) == last {

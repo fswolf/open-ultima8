@@ -83,6 +83,157 @@ fn the_arrest_goes_on_to_the_docks_after_the_fade() {
     }
 }
 
+/// One tick of the docks scene: each of the Avatar, Devon, Salkind and Mordea (1, 2, 3, 7)
+/// where he is, or None in the void.
+type Places = Vec<[Option<(i32, i32, i32)>; 4]>;
+/// Things seen: shape and place.
+type Seen = Vec<(u32, i32, i32, i32)>;
+
+/// The arrest and the docks (as the_arrest_goes_on_to_the_docks_after_the_fade), answered "I'll
+/// go quietly", "Devon is the rightful heir!", "I have proof!"; the Avatar put `south` further
+/// south on arriving. Every tick's places on map 3, the ripples (476) and the pieces put on the
+/// water (35 frame 23) seen, and the game at the end.
+fn docks(south: i32) -> Option<(Game, Places, Seen)> {
+    use u8engine::usecode::event;
+    let mut g = saved(2)?;
+    g.vm().unwrap().set_global_bits(0x5b, 1, 1); // toranDead
+    g.vm().unwrap().set_global_bits(0x5f, 1, 1); // benticCacked: the journal appears
+    g.put_avatar(40, (3700, 4850, 0));
+    (0..40).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
+    let book = g.world.objects().find(|&id| g.world.get(id).unwrap().shape == 607).expect("the journal");
+    g.trigger(book, event::USE);
+    let (mut places, mut rings, mut moved): (Places, Vec<_>, _) = (vec![], vec![], false);
+    for _ in 0..30 * 150 {
+        g.update(1.0 / 30.0, &Input::default());
+        for e in g.take_events() {
+            let vm = g.vm().unwrap();
+            match e {
+                UiEvent::Bark { pid, .. } | UiEvent::Read { pid, .. } => vm.finish(pid, 0),
+                UiEvent::Ask { pid, options, .. } => {
+                    let want = ["I'll go quietly", "Devon is the rightful heir!", "I have proof!"];
+                    let k = options.iter().position(|o| want.iter().any(|w| o.starts_with(w))).unwrap_or(0);
+                    vm.answer(pid, &options, k)
+                }
+                _ => {}
+            }
+        }
+        if g.map() != 3 {
+            continue;
+        }
+        if !moved {
+            moved = true;
+            let a = g.world.get(AVATAR).unwrap();
+            g.world.set(&g.data, AVATAR, Item { y: a.y + south, ..a });
+        }
+        let at = |id| g.world.get(id).filter(|_| !g.world.is_void(id)).map(|i| (i.x, i.y, i.z));
+        places.push([at(1), at(2), at(3), at(7)]);
+        let made = g.world.objects().filter_map(|id| g.world.get(id));
+        let made =
+            made.filter(|it| it.shape == 476 || (it.shape, it.frame) == (35, 23)).map(|r| (r.shape, r.x, r.y, r.z));
+        made.for_each(|r| _ = (!rings.contains(&r)).then(|| rings.push(r)));
+    }
+    Some((g, places, rings))
+}
+
+/// Where person `k` of [`Places`] was, tick by tick (the same place once).
+fn path(places: &Places, k: usize) -> Vec<Option<(i32, i32, i32)>> {
+    let mut v: Vec<_> = places.iter().map(|p| p[k]).collect();
+    v.dedup();
+    v
+}
+
+/// The fall from a frame's move `v` (ANIMPRIM.C checkGravity, GRAVITY.C): from where the
+/// frame put him, each tick on by `v` across, down by 0, 2, 4, 6.
+fn falls_from(p: &[Option<(i32, i32, i32)>], from: (i32, i32, i32), v: (i32, i32)) -> bool {
+    let i = p.iter().position(|&q| q == Some(from));
+    let want = (1..=4).map(|k| Some((from.0 + k * v.0, from.1 + k * v.1, from.2 - k * (k - 1))));
+    i.is_some_and(|i| p[i + 1..].iter().copied().take(4).eq(want))
+}
+
+/// The end of Devon's execution (claude/dock-fall.md, measured in DOS): people whose action
+/// takes them past the dock's edge fall (ANIMPRIM.C: a frame with no floor goes on through
+/// the air; one left unsupported, GRAVITY.C figureInfo, is hurled with its move and falls),
+/// and the water's script takes Salkind and Mordea away dead.
+#[test]
+#[ignore]
+fn people_fall_off_the_dock() {
+    let Some((mut g, places, rings)) = docks(0) else { return };
+    let (devon, salkind, mordea) = (path(&places, 1), path(&places, 2), path(&places, 3));
+    let seen = |p: &[Option<(i32, i32, i32)>], at: &[(i32, i32, i32)]| at.iter().all(|a| p.contains(&Some(*a)));
+    // T1, T5: Salkind, frame 35 at the edge, falls with its move (40 a tick) to the water.
+    assert!(seen(&salkind, &[(11670, 6695, 48), (11670, 6815, 42), (11670, 6935, 18)]), "{salkind:?}");
+    assert!(falls_from(&salkind, (11670, 6695, 48), (0, 40)), "{salkind:?}");
+    assert!(rings.iter().any(|r| r.0 == 476 && (r.1 - 176 - 11670).abs() < 64 && r.3 == 0), "into the water");
+    // T2, T5: Mordea's walk ends at the edge; dying, she goes over (16 a tick).
+    let dying = [(11785, 6647, 48), (11785, 6655, 48), (11785, 6679, 48), (11785, 6695, 48)];
+    assert!(seen(&mordea, &dying) && seen(&mordea, &[(11785, 6743, 42), (11785, 6807, 6)]), "{mordea:?}");
+    assert!(falls_from(&mordea, (11785, 6695, 48), (0, 16)), "{mordea:?}");
+    // T3, T5: Devon walks off (24 a tick), lands on the pieces put on the water, walks on.
+    assert!(seen(&devon, &[(11819, 6708, 48), (11819, 6780, 42), (11819, 6852, 18)]), "{devon:?}");
+    assert!(falls_from(&devon, (11819, 6708, 48), (0, 24)), "{devon:?}");
+    let landed = devon.iter().flatten().find(|p| p.2 == 8).copied().expect("he lands");
+    assert!((6860..=6880).contains(&landed.1), "{landed:?}");
+    let (w, d, _) = g.data.typeflags.get(35).footpad(false);
+    let on = |r: &&(u32, i32, i32, i32)| r.0 == 35 && (r.1 - w..=r.1 + 63).contains(&landed.0);
+    assert!(rings.iter().filter(on).any(|r| (r.2 - d..=r.2 + 63).contains(&landed.1)), "on the pieces: {rings:?}");
+    assert!(devon.iter().flatten().any(|p| p.2 == 8 && p.1 >= 7300), "walks on: {devon:?}");
+    // T1, T2, T3, T4: Salkind and Mordea dead and gone, Devon not; nobody left on the dock.
+    let dead = |g: &Game, id| g.stats.get(id).is_some_and(|s| s.dead);
+    assert!(dead(&g, 3) && dead(&g, 7) && !dead(&g, 2));
+    assert!(places.last().unwrap()[1..].iter().all(|p| p.is_none_or(|p| p.2 != 48)), "{:?}", places.last());
+    assert!(!g.in_stasis());
+    assert_eq!(g.vm().unwrap().errors, 0);
+}
+
+/// T6: started too far south, the script's walk takes the Avatar off the dock's end and he
+/// drowns, as in DOS. (Put past Devon: 1200 further south his walk runs into Devon, and fails
+/// there, as a walk into someone does in DOS too.)
+#[test]
+#[ignore]
+fn the_avatar_walked_off_the_dock_drowns() {
+    let Some((g, places, _)) = docks(1700) else { return };
+    let me = path(&places, 0);
+    assert!(me.iter().flatten().any(|p| p.2 < 48 && p.1 > 6655), "off the end: {me:?}");
+    assert!(g.avatar_dead(), "drowned");
+}
+
+/// An action a script starts between ticks whose first frame takes him off the dock's end:
+/// he falls from the next tick, before another frame of it plays (ANIMPRIM.C, GRAVITY.C).
+#[test]
+#[ignore]
+fn an_action_started_off_the_edge_falls() {
+    use u8engine::world::corner::supported;
+    let Some(mut g) = saved(0) else { return }; // the Docks
+    g.vm().unwrap().kill_all();
+    let here = |g: &Game| g.world.get(AVATAR).map(|a| (a.x, a.y, a.z)).unwrap();
+    // (Put where walking's first frame south leaves him unsupported.)
+    let off = (6600..6700).step_by(4).find(|&y| {
+        let a = g.world.get(AVATAR).unwrap();
+        g.world.set(&g.data, AVATAR, Item { x: 11819, y, z: 48, ..a });
+        g.world.play(&g.data, AVATAR, action::WALK, 4);
+        let p = here(&g);
+        let off = !supported(g.world.land_support(&g.data, AVATAR, p, true));
+        if !off {
+            g.world.stop_acting(&g.data, AVATAR);
+        }
+        off
+    });
+    assert!(off.is_some(), "a first step off the end");
+    let p = here(&g);
+    let mut seen = vec![];
+    for _ in 0..4 {
+        g.update(1.0 / 30.0, &Input::default());
+        seen.push(here(&g));
+    }
+    // (The first tick, the frame's place; then across by its move, down 0, 2, 4.)
+    assert_eq!(seen[0], p, "{seen:?}");
+    let v = seen[1].1 - p.1;
+    assert!(
+        v > 0 && seen[1..] == [(p.0, p.1 + v, 48), (p.0, p.1 + 2 * v, 46), (p.0, p.1 + 3 * v, 42)],
+        "{p:?} {seen:?}"
+    );
+}
+
 #[test]
 #[ignore]
 fn teleporters_round_trip_and_keep_map_state() {

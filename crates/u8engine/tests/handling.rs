@@ -64,6 +64,7 @@ fn taking_things_is_noticed() {
     make_room(&mut g);
     let guard = g.world.get(61).unwrap();
     let near: Vec<_> = g.world.area(guard.x, guard.y, 400).into_iter().filter(|&id| id >= 256).collect();
+    let mut was = (0, 0, 0);
     let thing = near
         .into_iter()
         .find(|&id| {
@@ -74,6 +75,7 @@ fn taking_things_is_noticed() {
             let mut a = g.world.get(AVATAR).unwrap();
             (a.x, a.y, a.z) = (it.x + 64, it.y + 64, it.z);
             g.world.set(&g.data, AVATAR, a);
+            was = (it.x, it.y, it.z);
             g.can_pick_up(id).is_ok() && g.stow(id).is_ok()
         })
         .expect("something to take");
@@ -89,11 +91,9 @@ fn taking_things_is_noticed() {
     }
     assert!(said.iter().any(|t| t.contains("Thief")), "the guard saw: {said:?}");
     assert!(g.world.get(thing).unwrap().flags & item_flag::OWNED != 0, "the Avatar's now");
-    // Putting it down and taking it again isn't stealing.
-    let a = g.world.get(AVATAR).unwrap();
-    let spot = [(64, 0), (0, 64), (-64, 0), (0, -64), (96, 96)].map(|(dx, dy)| (a.x + dx, a.y + dy, a.z));
-    let put = spot.into_iter().any(|at| g.move_item(thing, u8engine::Place::Map(at)).is_ok());
-    assert!(put, "somewhere to put it");
+    // Putting it down (back where it was: the Avatar, set by it on the edge of what it lay on,
+    // has since slipped off, as in DOS once he acts) and taking it again isn't stealing.
+    assert_eq!(g.move_item(thing, u8engine::Place::Map(was)), Ok(()), "put back");
     g.stow(thing).unwrap();
     for _ in 0..120 {
         g.update(1.0 / 30.0, &Input::default());

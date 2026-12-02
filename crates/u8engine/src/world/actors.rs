@@ -31,6 +31,16 @@ pub(super) struct Acting {
     pub(super) proc: crate::usecode::Pid,
 }
 
+/// An action, a facing and a frame of it.
+type Frame = (usize, usize, usize);
+
+/// A frame's move facing `dir` (ANIMPRIM.C getPoint): 4 × its forward amount along the facing,
+/// and its rise.
+fn frame_move(f: &u8data::anim::AnimFrame, dir: usize) -> (i32, i32, i32) {
+    let fwd = 4 * f.ddir as i32;
+    (crate::geom::DIRS[dir].0 * fwd, crate::geom::DIRS[dir].1 * fwd, f.dz as i32)
+}
+
 /// The frames an action of `size` frames plays (ANIMPRIM.C figureStartingPhase and process): a
 /// two-step action (walking, running) plays one step — the first half when `first_step`, else
 /// the second — and a looping one never shows its frame 0 once under way, so done `again` (the
@@ -176,10 +186,11 @@ impl World {
         let to = self.frame_to(gd, id, action, dir, frames[0]);
         if to.is_err() && a.flags & UNSTOPPABLE == 0 {
             self.last_dir.insert(id, dir);
-            self.fail(gd, id, action, dir, None, 0);
+            self.fail(gd, id, (action, dir, frames[0]), None, 0);
             return Some(0);
         }
         self.show_frame(gd, id, action, dir, frames[0], to.ok().flatten());
+        self.check_support(gd, id, (action, dir, frames[0]), (it.x, it.y, it.z));
         let (per, two_step) = (per_frame(a), a.flags & TWO_STEP != 0 && !cut);
         let ticks = frames.len() as u32 * per;
         self.acting.push(Acting {
@@ -295,11 +306,12 @@ impl World {
     }
 
     /// Where frame `step` of `action` takes `id` (ANIMPRIM.C process): 4 × its forward amount
-    /// along the facing, and its rise; a frame on the ground climbs and drops as walking does.
-    /// None: it has no move. Err: something's in the way. The move is all or none (ITEM.C
-    /// superlegal_move); the original also tells a thing hit from a way blocked by nothing (as
-    /// a drop too deep), which ours can't, so every block counts as a hit. He's mirrored as the
-    /// frame is first, as the original does before the move (a mirrored footpad turns).
+    /// along the facing, and its rise; a frame on the ground climbs and drops as walking does,
+    /// and where there's nothing to step onto (a drop too deep: nothing hit) goes straight on
+    /// through the air (to fall: [`check_support`](Self::check_support)). None: it has no move.
+    /// Err: something's in the way. The move is all or none (ITEM.C superlegal_move). He's
+    /// mirrored as the frame is first, as the original does before the move (a mirrored
+    /// footpad turns).
     fn frame_to(
         &mut self,
         gd: &GameData,
@@ -318,13 +330,26 @@ impl World {
                 self.set(gd, id, it);
             }
         }
-        let fwd = 4 * f.ddir as i32;
-        let (dx, dy, dz) = (crate::geom::DIRS[dir].0 * fwd, crate::geom::DIRS[dir].1 * fwd, f.dz as i32);
+        let (dx, dy, dz) = frame_move(&f, dir);
         let ground = f.flags & u8data::anim::AnimFrame::ON_GROUND != 0;
         match (dx, dy, dz) {
             (0, 0, 0) => Ok(None),
-            _ if ground => self.try_walk(id, dx, dy).map(Some).ok_or(()),
+            _ if ground => self.try_walk(id, dx, dy).or_else(|| self.try_move_air(id, dx, dy, dz)).map(Some).ok_or(()),
             _ => self.try_move_air(id, dx, dy, dz).map(Some).ok_or(()),
+        }
+    }
+
+    /// After a frame of `id`'s on the ground, `from` where he was (ANIMPRIM.C checkGravity):
+    /// where he now is not holding him up (GRAVITY.C figureInfo, strict: [`land_support`]),
+    /// he's sent off with the frame's move (Item::hurl, gravity 2) and falls.
+    ///
+    /// [`land_support`]: Self::land_support
+    fn check_support(&mut self, gd: &GameData, id: ObjId, (action, dir, step): Frame, from: (i32, i32, i32)) {
+        let Some(it) = self.get(id) else { return };
+        let ground = gd.anims.get(it.shape, action).and_then(|a| a.frames.get(dir)?.get(step).copied());
+        let ground = ground.is_some_and(|f| f.flags & u8data::anim::AnimFrame::ON_GROUND != 0);
+        if ground && !corner::supported(self.land_support(gd, id, (it.x, it.y, it.z), true)) {
+            self.aloft.push((id, (it.x - from.0, it.y - from.1, it.z - from.2)));
         }
     }
 
@@ -363,10 +388,11 @@ impl World {
         }
     }
 
-    /// `id`'s action ran into something and fails (ANIMPRIM.C failFunction, fail): the frame
-    /// isn't shown nor the feet switched, the last action is 61, the process waiting on it
-    /// (`proc`) ends, and he plays what was to come next or, with nothing, stands in its facing
-    /// (a combat stand in combat). Unless the action hangs he falls if nothing holds him up.
+    /// `id`'s action ran into something at frame `step` and fails (ANIMPRIM.C failFunction,
+    /// fail): the frame isn't shown nor the feet switched, the last action is 61, the process
+    /// waiting on it (`proc`) ends, and he plays what was to come next or, with nothing, stands
+    /// in its facing (a combat stand in combat). Unless the action hangs, where he is not
+    /// holding him up (checkGravity) he's sent off with the frame's move.
     /// One that ends with him gone still does, and nothing more (what was queued goes with
     /// him: ITEMCACH.C destroy). (Not the original's hurt on running into
     /// something, header bits 0x10 and 0x20: only the Avatar's own run and jumps have them,
@@ -375,8 +401,7 @@ impl World {
         &mut self,
         gd: &GameData,
         id: ObjId,
-        action: usize,
-        dir: usize,
+        (action, dir, step): Frame,
         then: Option<(usize, usize)>,
         proc: crate::usecode::Pid,
     ) {
@@ -389,9 +414,11 @@ impl World {
         if self.note_destroys(gd, id, action) {
             return;
         }
-        let hangs = gd.anims.get(it.shape, action).is_some_and(|a| a.flags & HANGING != 0);
-        if !hangs && self.floor_under(id).is_none_or(|f| f < it.z) {
-            self.aloft.push(id);
+        let a = gd.anims.get(it.shape, action);
+        let hangs = a.is_some_and(|a| a.flags & HANGING != 0);
+        if !hangs && !corner::supported(self.land_support(gd, id, (it.x, it.y, it.z), true)) {
+            let f = a.and_then(|a| a.frames.get(dir)?.get(step).copied());
+            self.aloft.push((id, f.map_or((0, 0, 0), |f| frame_move(&f, dir))));
         }
         use u8data::anim::action::{COMBAT_STAND, STAND};
         let stand = match self.in_combat(id) && gd.anims.get(it.shape, COMBAT_STAND).is_some() {
@@ -471,13 +498,18 @@ impl World {
         self.acting.iter().find(|a| a.id == id).map(|a| (a.action, a.dir, a.frames[a.step]))
     }
 
-    /// One game tick of everyone's animations. Returns who finished one in mid-air (a jump off
-    /// a ledge): they fall, as ScummVM's ActorAnimProcess has them.
-    pub fn tick_acting(&mut self, gd: &GameData) -> Vec<ObjId> {
+    /// One game tick of everyone's animations; those `falling` wait (ANIMPRIM.C). Returns who
+    /// a frame left unsupported, and how fast he's sent off: they fall. (One an action started
+    /// since the last tick left unsupported is among them: every action that moves on the
+    /// ground shows a frame 2 ticks or more, so none plays on before he's off.)
+    pub fn tick_acting(&mut self, gd: &GameData, falling: &[ObjId]) -> Vec<(ObjId, (i32, i32, i32))> {
         let mut playing = std::mem::take(&mut self.acting);
-        let (mut aloft, mut next) = (vec![], vec![]);
+        let mut next = vec![];
         playing.retain_mut(|a| {
             a.before = None;
+            if falling.contains(&a.id) {
+                return true;
+            }
             a.wait -= 1;
             if a.wait > 0 {
                 return true;
@@ -492,17 +524,6 @@ impl World {
                     next.push((a.id, action, dir));
                 }
                 self.note_destroys(gd, a.id, a.action);
-                // (Only a step on the ground can leave him unsupported: ANIMPRIM.C checks gravity
-                // for such frames alone, so a ghost or a skull floats on.)
-                let it = self.get(a.id);
-                let last = it.and_then(|it| {
-                    gd.anims.get(it.shape, a.action)?.frames.get(a.dir)?.get(*a.frames.last()?).copied()
-                });
-                let ground = last.is_some_and(|f| f.flags & u8data::anim::AnimFrame::ON_GROUND != 0);
-                let z = it.map_or(0, |it| it.z);
-                if ground && !a.backwards && self.floor_under(a.id).is_none_or(|f| f < z) {
-                    aloft.push(a.id);
-                }
                 return false;
             }
             let Some(mut it) = self.get(a.id) else { return false };
@@ -521,11 +542,12 @@ impl World {
             };
             let unstoppable = gd.anims.get(it.shape, a.action).is_some_and(|x| x.flags & UNSTOPPABLE != 0);
             if to.is_err() && !unstoppable {
-                self.fail(gd, a.id, a.action, a.dir, a.then, a.proc);
+                self.fail(gd, a.id, (a.action, a.dir, frame_no), a.then, a.proc);
                 return false;
             }
             a.stuck |= to.is_err();
             self.show_frame(gd, a.id, a.action, a.dir, frame_no, to.ok().flatten());
+            self.check_support(gd, a.id, (a.action, a.dir, frame_no), (it.x, it.y, it.z));
             true
         });
         for (id, action, dir) in next {
@@ -533,8 +555,7 @@ impl World {
         }
         playing.append(&mut self.acting); // any started meanwhile (or next)
         self.acting = playing;
-        aloft.append(&mut self.aloft);
-        aloft
+        std::mem::take(&mut self.aloft)
     }
 
     /// When what `id` is acting out ends, play `action` facing `dir`.

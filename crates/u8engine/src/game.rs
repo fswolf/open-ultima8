@@ -402,9 +402,8 @@ impl Game {
         }
         self.clock += CLOCK_HZ / TICK_HZ as u32;
         self.shake.step(self.scripts.as_ref().map_or(0, |s| s.vm.quake));
-        for id in self.world.tick_acting(&self.data) {
-            self.fall(id);
-        }
+        let falling: Vec<ObjId> = self.flights.iter().map(|f| f.id).collect();
+        let aloft = self.world.tick_acting(&self.data, &falling);
         for pid in std::mem::take(&mut self.world.failed) {
             _ = self.vm().map(|vm| vm.finish(pid, 0));
         }
@@ -441,6 +440,10 @@ impl Game {
         self.fly_fireballs();
         self.tick_sprites();
         self.fly();
+        // Those an action left unsupported fly from next tick (ANIMPRIM.C: a new process).
+        for (id, v) in aloft {
+            self.hurl(id, v, 2, None);
+        }
         self.feign();
         self.fight();
         self.people_contacts();

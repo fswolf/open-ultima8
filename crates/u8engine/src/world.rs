@@ -252,8 +252,8 @@ pub struct World {
     pub(crate) failed: Vec<crate::usecode::Pid>,
     /// How many actions each actor has had fail (a walker plans again after one).
     fails: HashMap<ObjId, u32>,
-    /// Who an action left unsupported, to fall.
-    aloft: Vec<ObjId>,
+    /// Who an action left unsupported, to fall, sent off at this speed.
+    aloft: Vec<(ObjId, (i32, i32, i32))>,
     /// The Avatar has been on this map (else it's only been built: to find a teleport's
     /// destination, or for scripts moving people about on it).
     pub(crate) entered: bool,
