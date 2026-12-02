@@ -108,6 +108,9 @@ impl Bank {
 /// everything near it; Ryan finds them far too loud there and here.
 const AMBIENT: f32 = 0.25;
 
+/// The music volume's step, in the settings and on the keys (9 and 0).
+pub const VOLUME_STEP: f32 = 0.05;
+
 /// Effects that repeat on their own and grate: background sounds too.
 /// Footsteps' levels against other effects, walking and running.
 const WALK_STEP: f32 = 0.5;
@@ -330,8 +333,9 @@ impl Audio {
         self.play(None);
     }
 
+    /// The music's volume changed by `d`, kept to the steps (5%).
     pub fn change_volume(&mut self, d: f32) {
-        self.volume = (self.volume + d).clamp(0.0, 1.0);
+        self.volume = (((self.volume + d) / VOLUME_STEP).round() * VOLUME_STEP).clamp(0.0, 1.0);
         let v = self.volume;
         if let Some(s) = &mut self.mixer().seq {
             s.set_volume(v);

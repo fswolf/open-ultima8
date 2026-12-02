@@ -220,6 +220,8 @@ impl App {
         let on = |b: bool| if b { "on" } else { "off" }.to_string();
         let tenths = |f: f32| format!("{}%", (f * 10.0).round() * 10.0);
         #[cfg(feature = "audio")]
+        let percent = |f: f32| format!("{}%", (f * 100.0).round());
+        #[cfg(feature = "audio")]
         let audio = self.audio.as_ref();
         #[cfg(not(feature = "audio"))]
         let audio: Option<&()> = None;
@@ -242,7 +244,7 @@ impl App {
                 ("Music", if a.music_ready { on(a.music_on()) } else { "no SoundFont".into() })
             }
             #[cfg(feature = "audio")]
-            Volume => ("Music volume", tenths(audio?.volume)),
+            Volume => ("Music volume", percent(audio?.volume)),
             #[cfg(feature = "audio")]
             Song => {
                 let a = audio?;
@@ -327,7 +329,7 @@ impl App {
                 #[cfg(feature = "audio")]
                 if let Some(a) = &mut self.audio {
                     match s {
-                        Volume => a.change_volume(by(a.volume, 0.1, 0.0, 1.0) - a.volume),
+                        Volume => a.change_volume(by(a.volume, crate::audio::VOLUME_STEP, 0.0, 1.0) - a.volume),
                         _ => a.set_ambience(by(a.ambience, 0.1, 0.0, 1.0)),
                     }
                 }

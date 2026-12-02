@@ -182,8 +182,8 @@ impl App {
                     Command::MusicToggle => m.toggle(m.songs.iter().position(|s| s.name == "tenebrae").unwrap_or(0)),
                     Command::MusicNext => m.next(1),
                     Command::MusicPrev => m.next(-1),
-                    Command::VolumeDown => m.change_volume(-0.1),
-                    _ => m.change_volume(0.1),
+                    Command::VolumeDown => m.change_volume(-crate::audio::VOLUME_STEP),
+                    _ => m.change_volume(crate::audio::VOLUME_STEP),
                 }
             }
             #[cfg(not(feature = "audio"))]

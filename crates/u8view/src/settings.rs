@@ -166,7 +166,7 @@ impl Settings {
     pub fn to_text(&self) -> String {
         format!(
             "# Open Ultima8 settings (written by the game; edit while it isn't running)\n\
-             version = 2\nupscaler = {}\nscale = {}\nzoom = {:.2}\nclassic_text = {}\nmusic = {}\neffects = {}\nfootsteps = {}\nvolume = {:.1}\nambience = {:.1}\n\
+             version = 2\nupscaler = {}\nscale = {}\nzoom = {:.2}\nclassic_text = {}\nmusic = {}\neffects = {}\nfootsteps = {}\nvolume = {:.2}\nambience = {:.1}\n\
              cutaway = {}\nsmooth_camera = {}\nfullscreen = {}\nleft_handed = {}\ngamma = {:.1}\ncolour_fix = {}\ncheats = {}\nrestored = {}\nclimbing = {}\n\
              discord = {}\ndata = {}\nfinished = {}\npad = {}\npad_speed = {:.1}\npad_deadzone = {:.2}\nswap_sticks = {}\ntouch_buttons = {}\nlanguage = {}\n\
              speech_font = {}\nspeech_size = {}\n",
@@ -242,7 +242,7 @@ mod tests {
             scale: 3,
             zoom: 3.75,
             music: false,
-            volume: 0.7,
+            volume: 0.55, // (in 5% steps)
             ambience: 0.3,
             discord: false,
             smooth_camera: false,
