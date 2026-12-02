@@ -79,12 +79,12 @@ impl Game {
     /// One tick of everything in the air.
     pub(crate) fn fly(&mut self) {
         let mut flights = std::mem::take(&mut self.flights);
-        // Each tick's move is one collideMove (ScummVM): what it meets on the way that it wasn't
-        // touching where this tick began gets hit (a body part landing on the next one it lay
-        // beside when thrown, but bounced off the ceiling since).
+        // Each tick's move is one collideMove (MOTRAK.C makeItSo): what it meets on the way that
+        // it wasn't touching where this tick began gets hit (a body part landing on the next one
+        // it lay beside when thrown, but bounced off the ceiling since).
         let starts: Vec<_> = flights
             .iter()
-            .filter(|f| f.id != crate::world::AVATAR && !self.world.is_void(f.id))
+            .filter(|f| !self.world.is_void(f.id))
             .filter_map(|f| self.world.get(f.id).map(|it| (f.id, (it.x, it.y, it.z), self.world.contacts(f.id))))
             .collect();
         // Falling with the move button held, the Avatar may catch a ledge (GRAVITY.C).
@@ -185,8 +185,14 @@ impl Game {
                 self.trigger_with(h, event::GOT_HIT, &args(id));
             }
             if d != (0, 0, 0) {
+                // What else it meets gets no force: landing across water tiles, the others'
+                // scripts find the Avatar no longer on them and don't splash again. Someone's
+                // footing takes it in, so their step's contacts don't run these again.
                 let before: Vec<ObjId> = before.into_iter().chain(hit).collect();
-                self.touched(id, &before, d);
+                let now = self.touched(id, &before, 0);
+                if let Some(f) = self.footing.get_mut(&id) {
+                    f.1 = now;
+                }
             }
         }
         for (id, height, pids) in landed {

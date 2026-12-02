@@ -407,7 +407,9 @@ fn blood_fanfares_and_bursting_seekers() {
 
 /// Walking off the end of the Docks' pier: deep water drowns the Avatar (the water's script puts
 /// the body away at 0,0,0) and the view stays over the water, as the DOS game's, instead of
-/// following the body to the map's corner.
+/// following the body to the map's corner. One splash, though he lands across several water
+/// tiles (only what stops the fall is struck with force, MOTRAK.C), so four ripples, all at the
+/// water's level (one a unit higher draws over the shore).
 #[test]
 #[ignore]
 fn drowning_leaves_the_view_over_the_water() {
@@ -418,7 +420,7 @@ fn drowning_leaves_the_view_over_the_water() {
     let mut a = g.world.get(AVATAR).unwrap();
     (a.x, a.y, a.z) = (11720, 6450, 48); // on the pier, near its open end
     g.world.set(&g.data, AVATAR, a);
-    let (mut last, mut rings) = (None, std::collections::BTreeMap::new());
+    let (mut last, mut rings, mut levels) = (None, std::collections::BTreeMap::new(), vec![]);
     for t in 0..240 {
         g.follow_avatar(); // (whatever the opening scene's left running says)
         g.update(1.0 / 30.0, &Input { dir: Some(5), ..Default::default() });
@@ -426,15 +428,17 @@ fn drowning_leaves_the_view_over_the_water() {
             last = g.camera();
         }
         for id in g.world.objects().filter(|&id| g.world.get(id).is_some_and(|it| it.shape == 476)) {
-            rings.entry(id).or_insert(t);
+            rings.entry(id).or_insert_with(|| {
+                levels.push(g.world.get(id).unwrap().z);
+                t
+            });
         }
     }
     // Four ripples spread out over the body, one every 5/6 of a second (50 ticks of the scripts'
     // 60 Hz timer; the first with the splash).
-    // (Landing across several water tiles, each runs its script: the same ripples, stacked.)
-    let mut starts: Vec<i32> = rings.values().copied().collect();
-    starts.dedup();
+    let starts: Vec<i32> = rings.values().copied().collect();
     assert_eq!(starts.len(), 4, "{starts:?}");
+    assert_eq!(levels, [0; 4], "at the water's level");
     assert!(starts.windows(2).all(|w| (25..=27).contains(&(w[1] - w[0]))), "{starts:?}");
     assert!(g.avatar_dead(), "drowned");
     assert_eq!(g.world.get(AVATAR).map(|a| (a.x, a.y, a.z)), Some((0, 0, 0)), "the body put away");

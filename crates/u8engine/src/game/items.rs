@@ -368,7 +368,7 @@ impl Game {
             (Some(f), Some(t)) => (t.0 - f.0, t.1 - f.1, t.2 - f.2),
             _ => (0, 0, 0), // from or into a bag: no force (ScummVM)
         };
-        self.touched(id, &l.touching, d);
+        self.touched(id, &l.touching, crate::touch::force(d));
         for o in l.resting {
             self.fall(o);
         }

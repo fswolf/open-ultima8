@@ -24,11 +24,10 @@ pub(crate) fn force((dx, dy, dz): (i32, i32, i32)) -> i16 {
 pub(crate) type Footing = ((i32, i32, i32), Vec<ObjId>);
 
 impl Game {
-    /// `id` moved by (dx, dy, dz) from where it touched `before`: the events. Returns what it
+    /// `id` moved from where it touched `before`: the events, each with `force`. Returns what it
     /// touches now.
-    pub(crate) fn touched(&mut self, id: ObjId, before: &[ObjId], d: (i32, i32, i32)) -> Vec<ObjId> {
+    pub(crate) fn touched(&mut self, id: ObjId, before: &[ObjId], force: i16) -> Vec<ObjId> {
         let now = self.world.contacts(id);
-        let force = force(d);
         let args = |o: ObjId| [o.to_le_bytes(), force.to_le_bytes()].concat();
         for &o in now.iter().filter(|o| !before.contains(o)) {
             self.trigger_with(o, event::GOT_HIT, &args(id));
@@ -62,7 +61,7 @@ impl Game {
             // A step (not a script's teleport: ScummVM moves those without collisions).
             Some((from, before)) if from != at && step(from, at) => {
                 let d = (at.0 - from.0, at.1 - from.1, at.2 - from.2);
-                let now = self.touched(id, &before, d);
+                let now = self.touched(id, &before, force(d));
                 self.footing.insert(id, (at, now));
             }
             Some((from, f)) if from == at => _ = self.footing.insert(id, (from, f)),
