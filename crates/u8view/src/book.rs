@@ -22,7 +22,7 @@ impl App {
         v.gamma = s.gamma;
         v.colour_fix |= s.colour_fix;
         self.swapped = s.left_handed;
-        (self.cheats, self.restored) = (s.cheats, s.restored);
+        (self.cheats, self.restored, self.classic_climbing) = (s.cheats, s.restored, s.classic_climbing);
         self.apply_game_options();
         self.discord = s.discord;
         self.touch.buttons = s.touch_buttons;
@@ -64,6 +64,7 @@ impl App {
             left_handed: self.swapped,
             cheats: self.cheats,
             restored: self.restored,
+            classic_climbing: self.classic_climbing,
             discord: self.discord,
             pad: self.pad.on,
             pad_speed: self.pad.speed,
@@ -86,12 +87,14 @@ impl App {
         s
     }
 
-    /// The game knows whether cheats and restored content are on (a loaded game is told again).
+    /// The game knows whether cheats and restored content are on, and how the Avatar climbs (a
+    /// loaded game is told again).
     pub(super) fn apply_game_options(&mut self) {
         if let Some(s) = &mut self.game.scripts {
             s.vm.cheats = self.cheats;
         }
         self.game.restored.on = self.restored;
+        self.game.set_classic_climbing(self.classic_climbing);
     }
 
     /// Write the settings file if anything changed.
@@ -273,6 +276,7 @@ impl App {
             Follow => ("Camera", if v.follow { "on the Avatar" } else { "free" }.into()),
             Cheats => ("Cheats", on(self.cheats)),
             Restored => ("Restored content", on(self.restored)),
+            Climbing => ("Climbing", if self.classic_climbing { "Classic" } else { "Enhanced" }.into()),
             Discord => ("Discord status", on(self.discord)),
             Editor => ("Editor view", on(v.opts.editor)),
             Language => {
@@ -373,6 +377,10 @@ impl App {
                 } else {
                     "Restored content off."
                 });
+            }
+            Climbing => {
+                self.classic_climbing = !self.classic_climbing;
+                self.apply_game_options();
             }
             Discord => flip(&mut self.discord),
             Language => {

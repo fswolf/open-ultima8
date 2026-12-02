@@ -6,6 +6,7 @@
 //! the wielded weapon drawn over him (WPNOVLAY.DAT); hanging from a ledge caught in a fall.
 use crate::equip::{self, Slot};
 use crate::geom::DIRS;
+use crate::world::corner::{one_side, supported};
 use crate::world::{anim_range, item_flag::FLIPPED, ObjId, Overlay, World, AVATAR, STEP};
 use std::collections::VecDeque;
 use u8data::{anim::action, anim::AnimFrame, map::Item, GameData};
@@ -611,7 +612,8 @@ impl Avatar {
     }
 
     /// Both buttons, standing (ANIM.C's jumpAvatar): facing elsewhere, turn; else onto what's in
-    /// front if it's in reach, else straight up (the pointer close), else a jump forward: to the
+    /// front if it's in reach (climbing Classic, only a top of land under two opposite corners:
+    /// a height that fits but isn't is passed over), else straight up (the pointer close), else a jump forward: to the
     /// pointer if that's on something to land on and he's strong enough to get there; else just
     /// a shrug (no pointer: as far as the jump goes).
     fn jump(&mut self, gd: &GameData, world: &World, dir: usize, how: u8, aim: Option<Aim>) {
@@ -619,7 +621,12 @@ impl Avatar {
             self.turn_to(dir, true);
             return;
         }
-        let climb = (action::CLIMB_16..=action::CLIMB_72).find(|&a| world.anim_fits(gd, AVATAR, a, dir).is_some());
+        let climb = (action::CLIMB_16..=action::CLIMB_72).find(|&a| match world.classic {
+            true => world
+                .anim_trial(gd, AVATAR, a, dir, true)
+                .is_some_and(|end| supported(world.land_support(gd, AVATAR, end, true))),
+            false => world.anim_fits(gd, AVATAR, a, dir).is_some(),
+        });
         if let Some(a) = climb {
             self.queue(a, None);
         } else if how == 1 {

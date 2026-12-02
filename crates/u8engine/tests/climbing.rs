@@ -1,0 +1,211 @@
+//! Climbing, Classic (as DOS: only what's solid and land carries the Avatar) or Enhanced (ours):
+//! the climb, catching a ledge in a fall and the pull-up, walking over low things that aren't
+//! land, resting and sliding off. Every place measured in the DOS game (claude/climbing.md).
+//! Run against a real install: U8_DATA=/path/to/U8 cargo test -- --ignored
+mod common;
+use common::*;
+
+const N: usize = 0;
+const S: usize = 4;
+const W: usize = 6;
+
+/// A place (x, y, z).
+type At = (i32, i32, i32);
+
+/// Save 2, the Avatar put at `at` on `map` facing `dir`, climbing as `classic` says.
+fn put(classic: bool, map: u16, at: (i32, i32, i32), dir: usize) -> Option<Game> {
+    let mut g = saved(2)?;
+    g.set_classic_climbing(classic);
+    g.put_avatar(map, at); // (as arriving: a teleporter he's put by doesn't fire at once)
+    let it = g.world.get(AVATAR)?;
+    g.world.set(&g.data, AVATAR, u8data::map::Item { x: at.0, y: at.1, z: at.2, ..it });
+    g.avatar.as_mut()?.dir = dir;
+    Some(g)
+}
+
+fn tick(g: &mut Game, input: Input) {
+    g.update(1.0 / 30.0, &input);
+}
+
+fn here(g: &Game) -> (i32, i32, i32) {
+    g.world.get(AVATAR).map(|it| (it.x, it.y, it.z)).unwrap()
+}
+
+fn hanging(g: &Game) -> bool {
+    g.avatar.as_ref().is_some_and(|a| a.hanging())
+}
+
+/// Both buttons, standing, then `n` ticks with nothing pressed: where he ends.
+fn climb(g: &mut Game, dir: usize, n: usize) -> (i32, i32, i32) {
+    tick(g, Input { jump: true, dir: Some(dir), ..Default::default() });
+    (0..n).for_each(|_| tick(g, Input::default()));
+    here(g)
+}
+
+/// Dropped from where he was put, the move button held towards `dir`: where he hangs (Some),
+/// or where he ends after landing (None, and that place).
+fn fall_holding(g: &mut Game, dir: usize) -> (Option<At>, At) {
+    g.fall(AVATAR);
+    for _ in 0..90 {
+        tick(g, Input { dir: Some(dir), ..Default::default() });
+        if hanging(g) {
+            return (Some(here(g)), here(g));
+        }
+    }
+    (0..30).for_each(|_| tick(g, Input::default()));
+    (None, here(g))
+}
+
+/// Where he goes, each place he moves to, walking `dir` for `n` ticks.
+fn walk(g: &mut Game, dir: usize, n: usize) -> Vec<(i32, i32, i32)> {
+    let mut v = vec![];
+    for _ in 0..n {
+        tick(g, Input { dir: Some(dir), ..Default::default() });
+        let p = here(g);
+        if v.last() != Some(&p) && p != v.first().copied().unwrap_or((0, 0, 0)) {
+            v.push(p);
+        }
+    }
+    v
+}
+
+/// A1 to A6: the climb (ANIM.C jumpAvatar): in Classic only onto a top that's solid and land
+/// under two opposite corners of his footprint. (Where he ends in Classic: None, where he
+/// stood; in Enhanced, the end or only its height.)
+#[test]
+#[ignore]
+fn the_climb_classic_and_enhanced() {
+    type End = (Option<(i32, i32)>, i32);
+    let cases: [(At, usize, Option<At>, End); 6] = [
+        ((16383, 7967, 48), N, Some((16383, 7903, 64)), (Some((16383, 7903)), 64)), // log, land
+        ((11247, 4223, 48), N, None, (None, 88)),                                   // iron fence
+        ((14447, 8191, 48), N, None, (None, 64)),                                   // mushroom
+        ((10831, 13855, 48), N, None, (None, 88)),                                  // railing
+        ((12879, 7807, 96), N, None, (Some((12879, 7751)), 136)),                   // battlement, land one edge
+        ((11903, 9711, 96), W, None, (Some((11847, 9711)), 136)),                   // the same
+    ];
+    for (at, dir, classic, (xy, z)) in cases {
+        let Some(mut g) = put(true, 40, at, dir) else { return };
+        assert_eq!(climb(&mut g, dir, 90), classic.unwrap_or(at), "Classic from {at:?}");
+        let mut g = put(false, 40, at, dir).unwrap();
+        let end = climb(&mut g, dir, 90);
+        assert_eq!(end.2, z, "Enhanced from {at:?}: {end:?}");
+        if let Some((x, y)) = xy {
+            assert_eq!((end.0, end.1), (x, y), "Enhanced from {at:?}");
+        }
+    }
+}
+
+/// B1 to B4: catching a ledge falling with the move button held (GRAVITY.C's clinging fall):
+/// Classic as DOS, Enhanced as ours was.
+#[test]
+#[ignore]
+fn catching_a_ledge_classic_and_enhanced() {
+    let cases = [
+        ((10767, 2447, 72), S, Ok((10767, 2447, 56)), Ok((10767, 2463, 56))),
+        ((14111, 1839, 104), N, Ok((14111, 1775, 88)), Ok((14111, 1823, 88))),
+        ((13919, 1455, 96), S, Err(48), Ok((13919, 1471, 80))), // the top isn't land
+        ((10591, 3439, 72), S, Ok((10591, 3471, 56)), Err(48)),
+    ];
+    for (at, dir, classic, enhanced) in cases {
+        for (mode, want) in [(true, classic), (false, enhanced)] {
+            let Some(mut g) = put(mode, 40, at, dir) else { return };
+            let (hung, end) = fall_holding(&mut g, dir);
+            match want {
+                Ok(p) => assert_eq!(hung, Some(p), "Classic {mode}, from {at:?}: ended {end:?}"),
+                Err(z) => assert_eq!((hung, end.2), (None, z), "Classic {mode}, from {at:?}"),
+            }
+        }
+    }
+}
+
+/// B5: the pull-up from the hang. Classic: played without a test, up 40 and 48 on; the top is
+/// narrow, so he slides off and falls. Enhanced: he stands there.
+#[test]
+#[ignore]
+fn the_pull_up_classic_and_enhanced() {
+    for classic in [true, false] {
+        let Some(mut g) = put(classic, 40, (10767, 2447, 72), S) else { return };
+        let (hung, _) = fall_holding(&mut g, S);
+        assert!(hung.is_some(), "Classic {classic}: hangs");
+        tick(&mut g, Input { jump: true, dir: Some(S), ..Default::default() });
+        let mut seen = vec![];
+        for _ in 0..150 {
+            tick(&mut g, Input::default());
+            seen.push(here(&g));
+        }
+        let end = here(&g);
+        if classic {
+            assert!(seen.contains(&(10767, 2495, 96)), "up and on: {seen:?}");
+            assert!(end.2 < 96, "then off and down: {end:?}");
+        } else {
+            assert_eq!(end, (10767, 2511, 96), "standing on top");
+        }
+    }
+}
+
+/// C1, C2: walking over low things that aren't land (MOTRAK.C tryMove, MOTCHECK.ASM): he
+/// clears them stepping up and comes down to the floor in them, in both modes.
+#[test]
+#[ignore]
+fn walking_through_low_plants() {
+    let cases = [
+        (4, (12303, 21327, 48), vec![21295, 21271, 21255, 21223, 21191, 21175, 21159], 12303),
+        (40, (10927, 6767, 8), vec![6735, 6711, 6695, 6663, 6631, 6615, 6599], 10943),
+    ];
+    for classic in [true, false] {
+        for (map, at, ys, x) in &cases {
+            let Some(mut g) = put(classic, *map, *at, N) else { return };
+            let v = walk(&mut g, N, 60);
+            let got: Vec<i32> = v.iter().take(ys.len()).map(|p| p.1).collect();
+            assert_eq!(&got, ys, "Classic {classic}, map {map}: {v:?}");
+            assert!(v.iter().take(ys.len()).all(|p| p.0 == *x && p.2 == at.2), "Classic {classic}, map {map}: {v:?}");
+        }
+    }
+}
+
+/// D1 to D4: resting (ANIMPRIM.C checkGravity, GRAVITY.C's slide). Classic: on what isn't land
+/// he slides off and falls (at his first action, or landing on it); on land he stays. Enhanced:
+/// he stays on anything.
+#[test]
+#[ignore]
+fn resting_and_sliding_off() {
+    // D1: on the fence, then a turn (his first action).
+    for classic in [true, false] {
+        let Some(mut g) = put(classic, 40, (11247, 4167, 88), N) else { return };
+        tick(&mut g, Input { dir: Some(S), ..Default::default() });
+        (0..150).for_each(|_| tick(&mut g, Input::default()));
+        let end = here(&g);
+        match classic {
+            true => assert!(end.2 == 48 && (end.0, end.1) != (11247, 4167), "slid off the fence: {end:?}"),
+            false => assert_eq!(end, (11247, 4167, 88), "stays on the fence"),
+        }
+    }
+    // D2, D3: dropped 40 onto the fence, the mushroom.
+    for (at, top) in [((11247, 4167, 128), 88), ((14447, 8127, 104), 64)] {
+        for classic in [true, false] {
+            let Some(mut g) = put(classic, 40, at, N) else { return };
+            g.fall(AVATAR);
+            let mut lowest = at.2;
+            for _ in 0..240 {
+                tick(&mut g, Input::default());
+                lowest = lowest.min(here(&g).2);
+            }
+            let end = here(&g);
+            match classic {
+                true => assert_eq!(end.2, 48, "from {at:?}: slid off and down ({end:?})"),
+                false => assert_eq!((end.0, end.1, end.2, lowest), (at.0, at.1, top, top), "from {at:?}: stays on it"),
+            }
+        }
+    }
+    // D4: the log (land): on it, and dropped onto it.
+    for z in [64, 104] {
+        for classic in [true, false] {
+            let Some(mut g) = put(classic, 40, (16383, 7903, z), N) else { return };
+            g.fall(AVATAR);
+            tick(&mut g, Input { dir: Some(S), ..Default::default() });
+            (0..150).for_each(|_| tick(&mut g, Input::default()));
+            assert_eq!(here(&g), (16383, 7903, 64), "Classic {classic}, from z {z}: stays on the log");
+        }
+    }
+}

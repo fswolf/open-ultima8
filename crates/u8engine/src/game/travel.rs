@@ -46,6 +46,7 @@ impl Game {
         self.world.clear_ethereal(); // nor what scripts left in the void
         let mut next = self.visited.remove(&map).unwrap_or_else(|| World::build(&self.data, map));
         let fresh = !std::mem::replace(&mut next.entered, true);
+        next.classic = self.world.classic;
         let mut old = std::mem::replace(&mut self.world, next);
         old.left();
         self.world.clear_flag(GUMP_OPEN); // windows don't survive leaving a map

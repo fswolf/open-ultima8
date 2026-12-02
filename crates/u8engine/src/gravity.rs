@@ -29,6 +29,8 @@ pub(crate) struct Flight {
     top: i32,
     /// Scripts waiting for it to come to rest.
     pids: Vec<Pid>,
+    /// Sliding off something (climbing Classic): a wall turns it right back, not at half speed.
+    sliding: bool,
 }
 
 impl Game {
@@ -46,7 +48,14 @@ impl Game {
                 f.pids.extend(pid);
             }
             None => {
-                self.flights.push(Flight { id, v, gravity, top: it.z, pids: pid.into_iter().collect() });
+                self.flights.push(Flight {
+                    id,
+                    v,
+                    gravity,
+                    top: it.z,
+                    pids: pid.into_iter().collect(),
+                    sliding: false,
+                });
             }
         }
     }
@@ -106,9 +115,11 @@ impl Game {
                 // Came down on something.
                 let actor = it.npc != 0;
                 let floor = self.world.index(hit).is_some_and(|i| self.world.entry(i).traits.land);
-                let rests = self.world.fits(&self.data, f.id, self.world.get(f.id).map_or(to, |i| (i.x, i.y, i.z)));
+                let at = self.world.get(f.id).map_or(to, |i| (i.x, i.y, i.z));
                 let mut done = true;
-                if !rests {
+                if f.id == crate::world::AVATAR && self.world.classic {
+                    done = self.slide(f, at);
+                } else if !self.world.fits(&self.data, f.id, at) {
                     // On an edge: slide off.
                     done = false;
                     f.v.2 = 0;
@@ -147,12 +158,13 @@ impl Game {
                 f.top = z; // touched down, bouncing on
                 return true;
             }
-            // A wall (or a ceiling): back off at half speed.
+            // A wall (or a ceiling): back off at half speed (sliding: at full, GRAVITY.C).
+            let back = if f.sliding { 1 } else { 2 };
             if dirs & 1 != 0 {
-                f.v.0 = -f.v.0 / 2;
+                f.v.0 = -f.v.0 / back;
             }
             if dirs & 2 != 0 {
-                f.v.1 = -f.v.1 / 2;
+                f.v.1 = -f.v.1 / back;
             }
             if dirs & 4 != 0 {
                 f.v.2 = -f.v.2 / 2;
@@ -181,6 +193,32 @@ impl Game {
             self.landed(id, height);
             self.finish_all(pids);
         }
+    }
+
+    /// Climbing Classic, the Avatar come down on something (GRAVITY.C): standing if land is
+    /// under two opposite corners of his footprint; else he slides, pushed 4 away from land on
+    /// one side only, and 4 more each tick the way he drifts on each axis (a way at random if
+    /// still) up to 16. True if he stands.
+    fn slide(&mut self, f: &mut Flight, at: (i32, i32, i32)) -> bool {
+        use crate::world::corner::*;
+        let c = self.world.land_support(&self.data, f.id, at, false);
+        f.sliding = !supported(c);
+        if !f.sliding {
+            return true;
+        }
+        let only = |s: u8| c != 0 && c & !s == 0;
+        f.v.1 += 4 * (only(NE | NW) as i32 - only(SE | SW) as i32);
+        f.v.0 += 4 * (only(SW | NW) as i32 - only(NE | SE) as i32);
+        for v in [&mut f.v.0, &mut f.v.1] {
+            if v.abs() < 16 {
+                *v += match v.signum() {
+                    0 => [4, -4][self.world.roll(2) as usize],
+                    s => 4 * s,
+                };
+            }
+        }
+        f.v.2 = 0;
+        false
     }
 
     /// Two piles of the same thing (they'd merge, not strike: MOTRAK.C).

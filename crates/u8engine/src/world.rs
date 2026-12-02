@@ -13,7 +13,7 @@ use u8data::{
 mod actors;
 mod collision;
 mod contents;
-pub use collision::exist;
+pub use collision::{corner, exist};
 pub use contents::POP_AREA;
 mod scenery;
 mod search;
@@ -257,6 +257,9 @@ pub struct World {
     /// The Avatar has been on this map (else it's only been built: to find a teleport's
     /// destination, or for scripts moving people about on it).
     pub(crate) entered: bool,
+    /// Climbing, Classic: only what's solid and land carries the Avatar, as in DOS (else ours,
+    /// Enhanced: anything solid or land). The game sets it on every map it enters.
+    pub classic: bool,
     /// The action each actor last started (walking, standing, an animation).
     last_anim: HashMap<ObjId, usize>,
     /// The way they faced for it.
@@ -351,6 +354,7 @@ impl World {
             seq_front: -1,
             seq_back: 0,
             fast_reach: crate::fast_area::DOS_REACH,
+            classic: false,
         };
         // Loaded in order: fixed, then movable, then people (ScummVM's loadMap).
         for (i, e) in w.entries.iter_mut().enumerate() {

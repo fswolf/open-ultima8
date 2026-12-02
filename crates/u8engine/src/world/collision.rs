@@ -11,7 +11,61 @@ pub mod exist {
     pub const DROPS: u8 = 0x08;
 }
 
+/// Which corners of a footprint rest on land ([`World::land_support`]).
+pub mod corner {
+    pub const NE: u8 = 1;
+    pub const SE: u8 = 2;
+    pub const SW: u8 = 4;
+    pub const NW: u8 = 8;
+    /// Two opposite corners: he stands.
+    pub fn supported(c: u8) -> bool {
+        c & (NW | SE) == NW | SE || c & (NE | SW) == NE | SW
+    }
+    /// Only the two corners on one side (east, west, north or south).
+    pub fn one_side(c: u8) -> bool {
+        c != 0 && [NE | SE, SW | NW, NE | NW, SE | SW].iter().any(|&s| c & !s == 0)
+    }
+}
+
 impl World {
+    /// The corners ([`corner`]) of `id`'s footprint with its base at `at` that rest on something
+    /// solid and land (GRAVITY.C ItemSupport::figureInfo; COLBUF.C: a thing not land counts as
+    /// not solid). Its footprint is halved on x and y; each such thing under it marks the
+    /// corners it reaches. Only tops at the base count; `near`, tops up to 9 lower too, as long
+    /// as one is at the base. At height 0 he's on the ground: all of them.
+    pub fn land_support(&self, gd: &GameData, id: ObjId, (x, y, z): (i32, i32, i32), near: bool) -> u8 {
+        use corner::*;
+        if z <= 0 {
+            return NE | SE | SW | NW;
+        }
+        let Some(i) = self.index(id) else { return 0 };
+        let flipped = self.entries[i].it.flags & item_flag::FLIPPED != 0;
+        let (dx, dy, _) = gd.typeflags.get(self.entries[i].it.shape).footpad(flipped);
+        let (x0, y0) = (x - dx + 1, y - dy + 1);
+        let (mx, my) = ((x0 + x) >> 1, (y0 + y) >> 1);
+        let (mx2, my2) = ((x0 + x + 1) >> 1, (y0 + y + 1) >> 1);
+        let (mut c, mut touching, low) = (0, false, if near { z - 9 } else { z });
+        for j in self.near(x0 - 1, y0 - 1, x, y).filter(|&j| j != i) {
+            let (p, b) = (&self.entries[j], self.entries[j].bounds());
+            if !p.present() || p.marker() || !(p.traits.solid && p.traits.land) || !(low..=z).contains(&b.z1) {
+                continue;
+            }
+            if b.x1 < x0 || b.y1 < y0 || b.x0 >= x || b.y0 >= y {
+                continue;
+            }
+            touching |= b.z1 == z;
+            // (Its near edges are x0 + 1 and y0 + 1, as the footprint's.)
+            let (w, e, n, s) = (b.x0 < mx, b.x1 >= mx2, b.y0 < my, b.y1 >= my2);
+            let k = |on: bool, corner: u8| if on { corner } else { 0 };
+            c |= k(w && n, NW) | k(w && s, SW) | k(e && n, NE) | k(e && s, SE);
+        }
+        if touching {
+            c
+        } else {
+            0
+        }
+    }
+
     /// Would `id` fit with its base at (x, y, z): nothing solid in the way, something to rest on?
     pub fn fits(&self, gd: &GameData, id: ObjId, at: (i32, i32, i32)) -> bool {
         let Some(i) = self.index(id) else { return false };
@@ -37,19 +91,46 @@ impl World {
     /// (ScummVM's tryAnim; climbing checks each height this way.)
     pub fn anim_fits(&self, gd: &GameData, id: ObjId, action: usize, dir: usize) -> Option<(i32, i32, i32)> {
         let i = self.index(id)?;
+        let at = self.anim_trial(gd, id, action, dir, false)?;
+        self.room(gd, self.entries[i].it.shape, at, Some(i)).1.then_some(at)
+    }
+
+    /// [`anim_fits`](Self::anim_fits) without asking for something to rest on at the end:
+    /// played as a trial, where it ends if no frame is in the way. `moving`: as the original moves
+    /// (MOTRAK.C), what it starts inside left out and the whole height a frame passes through
+    /// counted; else each frame's box tested where it ends.
+    pub fn anim_trial(
+        &self,
+        gd: &GameData,
+        id: ObjId,
+        action: usize,
+        dir: usize,
+        moving: bool,
+    ) -> Option<(i32, i32, i32)> {
+        let i = self.index(id)?;
         let it = self.entries[i].it;
         let frames = gd.anims.get(it.shape, action)?.frames.get(dir)?;
+        let b = self.entries[i].bounds();
+        let inside: Vec<usize> = match moving {
+            true => {
+                self.near(b.x0, b.y0, b.x1, b.y1).filter(|&j| j != i && self.entries[j].bounds().overlaps(&b)).collect()
+            }
+            false => vec![],
+        };
         let mut at = (it.x, it.y, it.z);
         for f in frames {
             let fwd = 4 * f.ddir as i32;
             let q = (at.0 + crate::geom::DIRS[dir].0 * fwd, at.1 + crate::geom::DIRS[dir].1 * fwd, at.2 + f.dz as i32);
-            if self.room(gd, it.shape, q, Some(i)).0 {
+            let blocked = match moving {
+                true => self.blocker(gd, it.shape, q, at.2, i, &inside).is_some(),
+                false => self.room(gd, it.shape, q, Some(i)).0,
+            };
+            if blocked {
                 return None;
             }
             at = q;
         }
-        let (blocked, resting) = self.room(gd, it.shape, at, Some(i));
-        (!blocked && resting).then_some(at)
+        Some(at)
     }
 
     /// ScummVM's Item::ascend: `id` rises (or sinks) by `dz`, as far as it can, carrying what
@@ -365,7 +446,10 @@ impl World {
 
     /// [`try_move`](Self::try_move) as if `id` stood at `from`, climbing at most `up` and
     /// dropping at most `down`. With `actors` false, other people don't block (planning a
-    /// route: they'll have moved by the time we get there).
+    /// route: they'll have moved by the time we get there). Nobody steps up onto what isn't
+    /// land: as the original's step (MOTRAK.C tryMove, MOTCHECK.ASM: up 8, across, down onto
+    /// land) he clears a low one and comes down to the floor in it. On one he already stands
+    /// on he walks on, but for the Avatar climbing Classic, whom only land carries.
     pub fn step_from(
         &self,
         id: ObjId,
@@ -386,12 +470,23 @@ impl World {
             .map(|i| &self.entries[i])
             .filter(|p| p.physical() && (actors || !p.traits.actor) && p.bounds().overlaps_xy(&to))
             .collect();
-        let floor = near.iter().filter(|p| p.underfoot()).map(|p| p.z1).filter(|&top| top <= from.2 + up).max()?;
-        let blocked = floor < from.2.saturating_sub(down)
-            || near.iter().any(|p| {
-                // What it's already inside (a door swung into it) doesn't hold it there (ScummVM).
-                p.traits.solid && p.z1 > floor && p.it.z < floor + h.max(8) && !p.bounds().overlaps(&start)
-            });
+        let classic = self.classic && id == super::AVATAR;
+        let carries = |p: &&&Entry| p.traits.land || (!classic && p.z1 <= from.2);
+        let floor = near
+            .iter()
+            .filter(|p| p.underfoot() && carries(p))
+            .map(|p| p.z1)
+            .filter(|&top| top <= from.2 + up)
+            .max()?;
+        // (What it's already inside, a door swung into it, doesn't hold it there: ScummVM.)
+        let solid_in =
+            |p: &&&Entry, z: i32| p.traits.solid && p.z1 > z && p.it.z < z + h.max(8) && !p.bounds().overlaps(&start);
+        // A low thing he won't stand on he steps over, if he has room up there, and comes down
+        // to the floor in it.
+        let raised = from.2 + up;
+        let room_up = || floor >= raised - 9 && !near.iter().any(|p| solid_in(&p, raised));
+        let over = |p: &&&Entry| !carries(p) && p.z1 <= raised && room_up();
+        let blocked = floor < from.2.saturating_sub(down) || near.iter().any(|p| solid_in(&p, floor) && !over(&p));
         (!blocked).then_some((to.x1, to.y1, floor))
     }
 

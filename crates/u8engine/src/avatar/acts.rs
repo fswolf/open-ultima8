@@ -21,9 +21,14 @@ fn airborne(action: usize) -> bool {
     matches!(action, action::JUMP | action::RUNNING_JUMP | action::JUMP_UP)
 }
 
-/// Not standing on anything (up off the floor, if only a little): he falls.
-fn unsupported(world: &World) -> bool {
-    world.get(AVATAR).is_some_and(|it| world.floor_under(AVATAR).map_or(it.z > 0, |z| z < it.z))
+/// Not standing on anything (up off the floor, if only a little): he falls. Climbing Classic,
+/// land under two opposite corners of his footprint (ANIMPRIM.C checkGravity).
+fn unsupported(gd: &GameData, world: &World) -> bool {
+    let Some(it) = world.get(AVATAR) else { return false };
+    match world.classic {
+        true => !supported(world.land_support(gd, AVATAR, (it.x, it.y, it.z), true)),
+        false => world.floor_under(AVATAR).map_or(it.z > 0, |z| z < it.z),
+    }
 }
 
 fn climb(action: usize) -> bool {
@@ -169,7 +174,7 @@ impl Avatar {
             changed |= self.frame(gd, world);
         }
         if std::mem::take(&mut self.stopped) && !self.hanging {
-            self.drop |= unsupported(world); // (stopped up in the air, a blow mid-jump: down he comes)
+            self.drop |= unsupported(gd, world); // (stopped up in the air, a blow mid-jump: down he comes)
         }
         changed | self.glide_by(world, 0.0)
     }
@@ -199,7 +204,7 @@ impl Avatar {
         let to = match if (dx, dy, dz) == (0, 0, 0) { Way::To(here) } else { self.way(world, &mut j, &f, (dx, dy, dz)) }
         {
             Way::Blocked => {
-                self.fail(world, &j);
+                self.fail(gd, world, &j);
                 return true;
             }
             Way::Over(to) => {
@@ -274,7 +279,7 @@ impl Avatar {
     /// The way was blocked (ANIMPRIM.C's failFunction): running or leaping into it may hurt
     /// (the game decides), and stops all he was to do; else what's queued goes on, and with
     /// nothing more to do, he stands. Up off the ground, he falls.
-    fn fail(&mut self, world: &World, j: &Act) {
+    fn fail(&mut self, gd: &GameData, world: &World, j: &Act) {
         self.last.0 = FAILED;
         if j.flags & (BUMPS | HURTS) != 0 {
             self.stop(); // (everything he was to do, dropped)
@@ -286,11 +291,12 @@ impl Avatar {
                 self.queue(self.stance(), None);
             }
         }
-        self.drop = unsupported(world);
+        self.drop = unsupported(gd, world);
     }
 
     /// The action's done: the other foot leads next (walking); down on whatever is underneath
-    /// after a jump or a climb, or more than a step over it, falling; on to the next.
+    /// after a jump or a climb, or more than a step over it, falling; climbing Classic, falling
+    /// from anywhere not supported (ANIMPRIM.C checkGravity); on to the next.
     fn finish(&mut self, gd: &GameData, world: &mut World, j: Act) {
         if crate::world::two_step(j.flags) {
             self.first = !self.first;
@@ -311,6 +317,11 @@ impl Avatar {
                     return;
                 }
             }
+        }
+        if world.classic && unsupported(gd, world) {
+            self.stop();
+            self.drop = true;
+            return;
         }
         self.next(gd, world);
         match &mut self.act {
@@ -359,15 +370,24 @@ impl Avatar {
 
     /// Falling with the move button held (GRAVITY.C's clinging fall): a ledge just ahead, one
     /// a 40-high climb would take him onto, caught by the hands. True if he's hanging now.
+    /// Climbing Classic as the original: from 64, 32, 16 or 0 ahead at his height to 8 below,
+    /// the first spot the climb plays out from onto land on one side only (a ledge's edge).
     pub fn cling(&mut self, gd: &GameData, world: &mut World) -> bool {
         let Some(it) = world.get(AVATAR).filter(|_| self.held && !self.hanging) else { return false };
         let (z, (ex, ey)) = (it.z & !7, DIRS[self.dir]);
         for k in [64, 32, 16, 0] {
             let at = Item { x: it.x + ex * k, y: it.y + ey * k, z, ..it };
             world.set(gd, AVATAR, at);
-            let free = world.room_for(gd, AVATAR, (at.x, at.y, at.z))
-                && world.floor_under(AVATAR).is_none_or(|f| f < z - GRAB_SLACK);
-            if free && world.anim_fits(gd, AVATAR, CLIMB_40, self.dir).is_some() {
+            let edge = |end| one_side(world.land_support(gd, AVATAR, end, true));
+            let caught = match world.classic {
+                true => world.anim_trial(gd, AVATAR, CLIMB_40, self.dir, true).is_some_and(edge),
+                false => {
+                    world.room_for(gd, AVATAR, (at.x, at.y, at.z))
+                        && world.floor_under(AVATAR).is_none_or(|f| f < z - GRAB_SLACK)
+                        && world.anim_fits(gd, AVATAR, CLIMB_40, self.dir).is_some()
+                }
+            };
+            if caught {
                 self.hang(gd, world);
                 return true;
             }
@@ -384,14 +404,15 @@ impl Avatar {
         self.hold_frame(gd, world);
     }
 
-    /// Hanging: both buttons pull up onto the ledge; letting go of the move button drops.
+    /// Hanging: both buttons pull up onto the ledge (climbing Classic, played without a test, as
+    /// WORLD.C: where it ends decides whether he stays); letting go of the move button drops.
     pub(super) fn update_hanging(&mut self, gd: &GameData, world: &mut World, input: &Input, released: bool) -> bool {
         if world.get(AVATAR).zip(world.floor_under(AVATAR)).is_some_and(|(it, f)| f >= it.z - GRAB_SLACK) {
             // Moved (by a script) onto something: standing again.
             self.hanging = false;
             return self.stand(gd, world);
         }
-        if input.jump && world.anim_fits(gd, AVATAR, action::CLIMB_UP, self.dir).is_some() {
+        if input.jump && (world.classic || world.anim_fits(gd, AVATAR, action::CLIMB_UP, self.dir).is_some()) {
             self.hanging = false;
             self.queue(action::CLIMB_UP, None);
             self.next(gd, world);

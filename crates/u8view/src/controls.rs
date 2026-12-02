@@ -832,4 +832,18 @@ mod tests {
         assert_eq!(in_pack(&a, bottle), Some(r), "not moved");
         assert!(a.pending_look.is_none(), "a double click: used, no look");
     }
+
+    /// Climbing (Settings, Game): Classic unless chosen, and a change reaches the game at once
+    /// and goes into the settings.
+    #[test]
+    #[ignore]
+    fn climbing_is_classic_and_changes_at_once() {
+        let Some((mut a, _, _)) = carrying() else { return assert!(std::env::var("U8_DATA").is_err()) };
+        a.apply_settings(crate::settings::Settings::default());
+        assert!(a.game.world.classic, "Classic by default");
+        a.change_setting(crate::panel::Setting::Climbing, 1, true);
+        assert!(!a.game.world.classic && !a.current_settings().classic_climbing, "Enhanced at once");
+        a.change_setting(crate::panel::Setting::Climbing, 1, true);
+        assert!(a.game.world.classic && a.current_settings().classic_climbing);
+    }
 }

@@ -170,6 +170,8 @@ struct App {
     cheats: bool,
     /// Restored content (Settings; `u8engine::restore`).
     restored: bool,
+    /// Climbing, Classic or Enhanced (Settings; `Game::set_classic_climbing`).
+    classic_climbing: bool,
     /// Discord Rich Presence (Settings), and the link to Discord.
     discord: bool,
     presence: presence::Presence,
@@ -322,6 +324,7 @@ impl App {
             fullscreen: false,
             cheats: false,
             restored: false,
+            classic_climbing: true,
             discord: true,
             presence: presence::Presence::start(),
             mods: input::Mods::default(),

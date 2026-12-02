@@ -223,6 +223,11 @@ impl Game {
         Ok(g)
     }
 
+    /// Climbing, Classic (as DOS: only solid and land things carry the Avatar) or Enhanced.
+    pub fn set_classic_climbing(&mut self, on: bool) {
+        self.world.classic = on;
+    }
+
     /// Does GAMEDAT hold a game (the map's items, the item cache and the people)?
     fn has_game(root: &Path) -> bool {
         ["NONFIXED.DAT", "ITEMCACH.DAT", "NPCDATA.DAT"]
