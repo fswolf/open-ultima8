@@ -604,3 +604,60 @@ fn closing_a_bag_closes_the_bags_inside() {
     assert!(shut.contains(&pack) && shut.contains(&bag), "{shut:?}");
     assert!(!open(&g, pack) && !open(&g, bag));
 }
+
+/// Room for a player's drag into a bag (claude/item-drag.md 8, measured on the castle save: the
+/// main pack 19523, room 175, the inner bag 19531 in it). DOS asks about the see-through copy
+/// being dragged (EDITEM.C, WORLD.C preDragItem), which takes no room itself but shares what's
+/// in it, against the pack's room less what's in it, each thing in it counted by its own size
+/// or what it holds, whichever is more (CONTAIN.C can_hold, getTotalContentsVolume).
+#[test]
+#[ignore]
+fn room_for_a_drag_into_a_bag() {
+    use u8engine::Place;
+    let Some(mut g) = saved(2) else { return };
+    let (pack, inner) = (19523, 19531);
+    assert_eq!(g.world.container(inner), Some(pack));
+    let a = g.world.get(AVATAR).unwrap();
+    let into = Place::Into { container: pack, at: (30, 20) };
+    let shape_in = |g: &Game, c: u16, s: u32| {
+        *g.world.contents(c).iter().find(|&&id| g.world.get(id).unwrap().shape == s).unwrap()
+    };
+    let bottle = shape_in(&g, pack, 579);
+    let out = |g: &mut Game, id: u16, dy: i32| g.world.move_to_map(&g.data, id, (a.x, a.y + dy, a.z));
+    // T1: with the inner bag in it the pack's full: the bottle won't go back.
+    out(&mut g, bottle, 64);
+    assert_eq!(g.move_item(bottle, into), Err("There's no room for that."));
+    // T2: the inner bag out on the floor goes back in beside the six things still there.
+    g.world.move_inside(&g.data, bottle, pack, (40, 20));
+    out(&mut g, inner, -128);
+    assert_eq!(g.world.contents(pack).len(), 6);
+    assert_eq!(g.move_item(inner, into), Ok(()));
+    // T3: and then the bottle, taken out, again won't.
+    out(&mut g, bottle, 64);
+    assert_eq!(g.move_item(bottle, into), Err("There's no room for that."));
+    // T4 (Ryan's save): a backpack holding 26 goes into a backpack holding a few small things;
+    // a second thing after it doesn't. T5: a bag holding more than the room left is refused.
+    // T6: dropped onto the Avatar himself (WORLD.C postDragItem), the bag counts in full.
+    let Some(mut g) = saved(2) else { return };
+    make_room(&mut g);
+    let bag = |g: &mut Game, n: u32, dx: i32| {
+        let b = g.world.add(&g.data, Item { shape: 529, x: a.x + dx, y: a.y, z: a.z, ..Default::default() }, true);
+        for _ in 0..n {
+            let p = g.world.add(&g.data, Item { shape: 766, x: a.x + dx, y: a.y, z: a.z, ..Default::default() }, true);
+            g.world.move_inside(&g.data, p, b, (10, 10));
+        }
+        b
+    };
+    let used = u8engine::equip::used_room(&g.data, &g.world, pack);
+    let (big, ryans) = (bag(&mut g, 176 - used, 64), bag(&mut g, 26, -64));
+    assert_eq!(g.move_item(big, into), Err("There's no room for that."), "T5: {used} used");
+    assert_eq!(
+        u8engine::equip::has_room(&g.data, &g.world, ryans, pack, false),
+        Err("There's no room for that."),
+        "T6"
+    );
+    assert_eq!(g.move_item(ryans, into), Ok(()), "T4");
+    let bottle = shape_in(&g, pack, 579);
+    out(&mut g, bottle, 128);
+    assert_eq!(g.move_item(bottle, into), Err("There's no room for that."));
+}

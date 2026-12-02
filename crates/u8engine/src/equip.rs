@@ -145,7 +145,7 @@ pub fn can_add(
     if !check {
         return Ok(());
     }
-    has_room(gd, world, id, into)?;
+    has_room(gd, world, id, into, false)?;
     if world.root(into) == AVATAR && world.root(id) != AVATAR {
         let carried: u32 = world.contents(AVATAR).into_iter().map(|k| weight(gd, world, k)).sum();
         if carried + weight(gd, world, id) > max_weight(strength) {
@@ -155,25 +155,37 @@ pub fn can_add(
     Ok(())
 }
 
-/// Is there room in container `into` for `id` by volume (ScummVM's CanAddItem; DOS refuses the
-/// player the same: a bedroll won't go into the castle save's backpack, 188 of 175 full with a
-/// bag inside, until that bag comes out)? People hold things by their slots, not volume.
-pub fn has_room(gd: &GameData, world: &World, id: ObjId, into: ObjId) -> Result<(), &'static str> {
+/// Is there room in container `into` for `id` by volume (CONTAIN.C can_hold): its room less
+/// what's in it must be at least what `id` takes ([`room_taken`]); so a bag over full takes
+/// nothing (the castle save's backpack, 188 of 175 with a bag inside, until that bag comes out).
+/// `drag`: the player's drag into a window, which DOS asks about the see-through copy (EDITEM.C,
+/// WORLD.C preDragItem: invisible, so no size of its own, but what's in it): only what `id`
+/// holds counts; a pile, though, by its size (DOS's slider takes no more than fits). People
+/// hold things by their slots, not volume.
+pub fn has_room(gd: &GameData, world: &World, id: ObjId, into: ObjId, drag: bool) -> Result<(), &'static str> {
     if into < 256 || world.container(id) == Some(into) {
         return Ok(());
     }
     let (Some(it), Some(c)) = (world.get(id), world.get(into)) else { return Err("It's gone.") };
+    let pile = it.quality > 1 && matches!(gd.typeflags.get(it.shape).family, family::QUANTITY | family::REAGENT);
+    let need = if drag && !pile { used_room(gd, world, id) } else { room_taken(gd, world, id) };
     let pack = world.contents(AVATAR).into_iter().find(|&k| holds(gd, world, k));
     let room = if HAULED.contains(&it.shape) && pack == Some(into) { 500 } else { capacity(gd, &c) };
-    if used_room(gd, world, into) + volume(gd, &it) > room {
+    if used_room(gd, world, into) + need > room {
         return Err("There's no room for that.");
     }
     Ok(())
 }
 
-/// How much of container `c`'s room its contents take.
+/// How much of container `c`'s room its contents take, each by [`room_taken`].
 pub fn used_room(gd: &GameData, world: &World, c: ObjId) -> u32 {
-    world.contents(c).into_iter().filter_map(|k| world.get(k)).map(|k| volume(gd, &k)).sum()
+    world.contents(c).into_iter().map(|k| room_taken(gd, world, k)).sum()
+}
+
+/// Room `id` takes in a container: its own size or what's in it, whichever is more (CONTAIN.C
+/// getTotalContentsVolume).
+pub fn room_taken(gd: &GameData, world: &World, id: ObjId) -> u32 {
+    world.get(id).map_or(0, |it| volume(gd, &it)).max(used_room(gd, world, id))
 }
 
 /// The backpack (the one bag a person wears).

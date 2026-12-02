@@ -183,9 +183,9 @@ impl Game {
                 if !self.within_reach(container) {
                     return Err("You can't reach that.");
                 }
-                // Room by volume, as the original refuses it, and the Avatar's load.
+                // Room by volume, as the original counts a drag, and the Avatar's load.
                 equip::can_add(&self.data, w, id, container, false, 0)?;
-                equip::has_room(&self.data, w, id, container)?;
+                equip::has_room(&self.data, w, id, container, true)?;
                 self.check_load(id, container)?;
             }
             Place::Map(at) => {
@@ -472,14 +472,14 @@ impl Game {
                 // (Swapped for one out of the pack itself: the pack mustn't end up any fuller
                 // than it may be, or than it was.)
                 let (w, d) = (&self.world, &self.data);
-                let vol = |o: ObjId| w.get(o).map_or(0, |it| equip::volume(d, &it));
+                let vol = |o: ObjId| equip::room_taken(d, w, o);
                 let used = equip::used_room(d, w, pack);
                 let cap = w.get(pack).map_or(0, |p| equip::capacity(d, &p));
                 if used - vol(id) + vol(old) > cap.max(used) {
                     return Err("There's no room for that.");
                 }
             } else {
-                equip::has_room(&self.data, &self.world, old, pack)?;
+                equip::has_room(&self.data, &self.world, old, pack, false)?;
             }
             self.world.move_inside(&self.data, old, pack, STOW_AT);
         }
