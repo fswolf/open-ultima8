@@ -180,6 +180,70 @@ fn people_fight_back() {
     assert!(!g.world.in_combat(guard));
 }
 
+/// Struck by anyone, whatever side they're on, someone not fighting yet turns on them (ITEM.C
+/// receiveHit; a tester: Raff, struck by the Avatar's summoned skeleton, stood there and could
+/// still be talked to). Fighting, he won't talk. Already after someone, a stray blow from
+/// another doesn't turn him (COMBATBR.C: only a brain with nobody to fight takes the striker).
+#[test]
+#[ignore]
+fn struck_by_anyone_they_fight_back() {
+    use u8engine::combat::dmg;
+    let Some(mut g) = game(40) else { return };
+    g.update(1.0 / 30.0, &Input::default()); // (the fast area: where people fight)
+    let (guard, other) = (50, 51); // (two guards: no enemies of each other)
+    let (a, b) = (g.stats.get(guard).unwrap(), g.stats.get(other).unwrap());
+    assert!(!a.is_enemy(&b) && !g.world.in_combat(guard));
+    g.receive_hit(guard, other, 0, 1, dmg::PIERCE);
+    assert!(g.world.in_combat(guard) && g.world.target(guard).now == other, "after whoever struck him");
+    assert!(!g.use_item(guard), "no talking while he fights");
+    // Already after 51, the Avatar's blow doesn't turn him.
+    g.receive_hit(guard, AVATAR, 0, 1, dmg::PIERCE);
+    assert_eq!(g.world.target(guard).now, other, "keeps to his quarry");
+}
+
+/// Killed by a blow, someone acts out nothing more, whatever a script asks (ITEM.C receiveHit's
+/// anim lock, NPC.C doAnim): the guard of Tenebrae's interrogation (egg FIGHT) lies still, and
+/// stays so through a save.
+#[test]
+#[ignore]
+fn the_dead_act_out_nothing_more() {
+    let Some(mut g) = game(40) else { return };
+    g.put_avatar(40, (11664, 14608, 48));
+    g.update(1.0 / 30.0, &Input::default());
+    let before: Vec<u16> = g.world.objects().filter(|&id| id < 256).collect();
+    let made = |g: &Game| {
+        g.world.objects().find(|&id| id < 256 && !before.contains(&id) && g.world.get(id).unwrap().shape == 574)
+    };
+    for _ in 0..200 {
+        if made(&g).is_some() {
+            break;
+        }
+        g.trigger(18930, u8engine::usecode::event::ENTER_FAST_AREA); // (it starts about one time in six)
+        g.update(1.0 / 30.0, &Input::default());
+    }
+    let guard = made(&g).expect("the scene");
+    for _ in 0..90 {
+        g.update(1.0 / 30.0, &Input::default());
+        answer(&mut g);
+    }
+    g.receive_hit(guard, AVATAR, 0, 500, 0);
+    let mut acted = 0;
+    for t in 0..600 {
+        g.update(1.0 / 30.0, &Input::default());
+        answer(&mut g);
+        acted += (t > 60 && g.world.is_acting(guard)) as u32;
+    }
+    assert_eq!(acted, 0, "lies still");
+    let back = u8data::save::Save::parse(&g.snapshot().to_bytes()).unwrap();
+    let g2 = Game::new(
+        u8data::GameData::load_save(&std::path::PathBuf::from(std::env::var("U8_DATA").unwrap()), Some(&back)).unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(g2.stats.get(guard).unwrap().anim_lock, "kept");
+}
+
 #[test]
 #[ignore]
 fn monsters_hit_by_their_kind() {
@@ -680,19 +744,18 @@ fn a_ghost_sends_skulls_that_burst() {
     g.world.set_target(ghost, AVATAR);
     g.world.play(&g.data, ghost, action::ATTACK, 6).expect("the ghost swings");
     let s = (0..75).find_map(|_| (run(&mut g, 1), skulls(&g).first().copied()).1).expect("a skull");
-    // ...which flies after him, floating (its frames aren't on the ground: no gravity, ANIMPRIM.C),
-    // and bursts at him.
+    // ...which flies after him, floating (its frames aren't on the ground: no gravity, ANIMPRIM.C)
+    // down to his height, and bursts at him.
     // Each advance plays both its frames, the still one too (ANIMPRIM.C figureStartingPhase:
     // only a looping action skips its frame 0 when done again), so it comes no faster than its
     // longest stride, 48 in 4 ticks: slower than he runs.
-    let z = g.world.get(s).unwrap().z;
     let (mut ticks, mut flown, mut at) = (0, 0, g.world.get(s).map(|it| (it.x, it.y)).unwrap());
     for _ in 0..8 * 30 {
         if g.world.is_void(s) {
             break;
         }
         let it = g.world.get(s).unwrap();
-        assert!(it.z >= z, "it floats");
+        assert!(it.z >= a.z, "it floats");
         (flown, at) = (flown + (it.x - at.0).abs().max((it.y - at.1).abs()), (it.x, it.y));
         ticks += 1;
         run(&mut g, 1);
@@ -708,6 +771,18 @@ fn a_ghost_sends_skulls_that_burst() {
         most = most.max(run(&mut g, 75).unwrap());
     }
     assert!(most <= 6, "six at most ({most})");
+    // Floating above him, it comes down towards his height, 1 a frame (ANIMPRIM.C
+    // process: a hanging action in combat), till the ground stops it.
+    let mut up = g.world.get(ghost).unwrap();
+    up.z += 24;
+    g.world.set(&g.data, ghost, up);
+    for _ in 0..150 {
+        if !g.world.is_acting(ghost) {
+            g.world.play(&g.data, ghost, action::STAND, 3);
+        }
+        run(&mut g, 1);
+    }
+    assert!(g.world.get(ghost).unwrap().z < up.z && g.world.try_move_air(ghost, 0, 0, -1).is_none(), "came down");
 }
 
 /// The Flame Sting sets fire where its blows land (ANIMCALL.C hitAnimCall): a flare 96 ahead of

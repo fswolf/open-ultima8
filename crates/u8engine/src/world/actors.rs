@@ -306,7 +306,8 @@ impl World {
     }
 
     /// Where frame `step` of `action` takes `id` (ANIMPRIM.C process): 4 × its forward amount
-    /// along the facing, and its rise; a frame on the ground climbs and drops as walking does,
+    /// along the facing, and its rise (in combat, a hanging action's 1 nearer the target's
+    /// height); a frame on the ground climbs and drops as walking does,
     /// and where there's nothing to step onto (a drop too deep: nothing hit) goes straight on
     /// through the air (to fall: [`check_support`](Self::check_support)). None: it has no move.
     /// Err: something's in the way. The move is all or none (ITEM.C superlegal_move). He's
@@ -330,7 +331,11 @@ impl World {
                 self.set(gd, id, it);
             }
         }
-        let (dx, dy, dz) = frame_move(&f, dir);
+        let (dx, dy, mut dz) = frame_move(&f, dir);
+        let hangs = gd.anims.get(it.shape, action).is_some_and(|a| a.flags & HANGING != 0);
+        if let Some(t) = self.get(self.target(id).now).filter(|_| hangs && self.in_combat(id)) {
+            dz += (t.z - it.z).signum();
+        }
         let ground = f.flags & u8data::anim::AnimFrame::ON_GROUND != 0;
         match (dx, dy, dz) {
             (0, 0, 0) => Ok(None),

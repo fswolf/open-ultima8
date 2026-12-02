@@ -532,6 +532,8 @@ pub struct Stats {
 /// NPCDATA state flags as (index into [`Stats::flags`], bit), as ScummVM reads them.
 pub mod actor_flag {
     pub const INVINCIBLE: (usize, u8) = (0, 0x01);
+    /// Killed by a blow: acts out nothing more (ITEM.C receiveHit, NPC.C doAnim).
+    pub const ANIM_LOCK: (usize, u8) = (0, 0x08);
     /// A two-step action (a walk) plays its first half next (ANIMPRIM.C figureStartingPhase).
     pub const FIRST_STEP: (usize, u8) = (1, 0x04);
     pub const IN_COMBAT: (usize, u8) = (1, 0x08);

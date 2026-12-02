@@ -160,18 +160,20 @@ impl Game {
             return;
         }
         if target != AVATAR && kind & dmg::FALLING == 0 {
-            // Fight back (ITEM.C receiveHit): after whoever struck; struck by nothing (a blast,
-            // the water): the Avatar did it; by a thing (a campfire walked into): nobody in
-            // particular. A fall of its own: no fight. Only the Avatar's own blow calls for help.
+            // Fight back (ITEM.C receiveHit): after whoever struck, whatever side they're on;
+            // struck by nothing (a blast, the water): the Avatar did it; by a thing (a campfire
+            // walked into): nobody in particular. A fall of its own: no fight. Already fighting
+            // someone, it keeps to them (COMBATBR.C: only a brain with nobody to fight takes the
+            // striker), so a stray blow in the melee starts no quarrel. Only the Avatar's own
+            // blow calls for help.
             let at = match by {
                 0 => AVATAR,
                 _ if self.is_person(by) => by,
                 _ => 0,
             };
-            // (A stray blow from a friend in the melee, someone it's no enemy of: no quarrel.)
-            let friend =
-                at > AVATAR && self.stats.get(target).zip(self.stats.get(at)).is_some_and(|(t, a)| !t.is_enemy(&a));
-            if !friend {
+            let now = self.world.target(target).now;
+            let engaged = self.world.in_combat(target) && now != 0 && now != at && self.fair_game(target, now);
+            if !engaged {
                 match at {
                     0 => self.world.set_in_combat(target, true),
                     _ => self.world.set_target(target, at),
@@ -473,6 +475,10 @@ impl Game {
             self.ui_event(crate::usecode::UiEvent::Victory);
         }
         self.monster_died(id, kind);
+        // Down for good, it acts out nothing more (ITEM.C receiveHit: not one that rises again).
+        if let Some(s) = self.stats.get_mut(id).filter(|_| !self.rising.iter().any(|r| r.0 == id)) {
+            s.anim_lock = true;
+        }
         if let Some(piece) = self.monster(id).and_then(|m| m.bursts_into) {
             self.burst(id, piece);
         }

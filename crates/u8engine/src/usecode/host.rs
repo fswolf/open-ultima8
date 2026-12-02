@@ -465,6 +465,9 @@ impl Host for WorldHost<'_> {
         self.world.stop_acting(self.data, id);
     }
     fn play(&mut self, id: ObjId, action: usize, dir: usize) -> Option<u32> {
+        if self.stats.get(id).is_some_and(|s| s.anim_lock) {
+            return Some(0);
+        }
         self.world.play(self.data, id, action, dir)
     }
     fn wait_on_acting(&mut self, id: ObjId, pid: crate::usecode::Pid) {

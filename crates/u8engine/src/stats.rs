@@ -17,6 +17,8 @@ pub struct Npc {
     pub hp: i16,
     pub mana: i16,
     pub dead: bool,
+    /// Killed by a blow: acts out nothing more, whoever's script asks (NPC.C doAnim).
+    pub anim_lock: bool,
     /// Hurt, but never killed (key characters from the start; Actor::setImmortal).
     pub immortal: bool,
     /// Not even hurt.
@@ -73,6 +75,7 @@ impl Stats {
                     hp: s.hit_points as i16,
                     mana: s.mana as i16,
                     dead: has(actor_flag::DEAD),
+                    anim_lock: has(actor_flag::ANIM_LOCK),
                     immortal: has(actor_flag::IMMORTAL),
                     invincible: has(actor_flag::INVINCIBLE),
                     airwalk: has(actor_flag::AIRWALK),
@@ -104,6 +107,7 @@ impl Stats {
             let mut put =
                 |(k, bit): (usize, u8), on: bool| flags[k] = if on { flags[k] | bit } else { flags[k] & !bit };
             put(actor_flag::DEAD, s.dead);
+            put(actor_flag::ANIM_LOCK, s.anim_lock);
             put(actor_flag::IMMORTAL, s.immortal);
             put(actor_flag::INVINCIBLE, s.invincible);
             put(actor_flag::AIRWALK, s.airwalk);
