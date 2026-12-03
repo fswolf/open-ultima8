@@ -294,7 +294,7 @@ impl App {
         match to.map(|to| (self.game.drop_kind(id, to), to)) {
             None | Some((DropKind::Refused, _)) => (None, Some(mouse::CROSS)),
             Some((DropKind::Throw, _)) => (None, Some(mouse::TARGET)),
-            Some((DropKind::Put, Place::Map(_))) => (Some(Ghost::Map(on_map)), None),
+            Some((DropKind::Put, Place::Map(_) | Place::Avatar)) => (Some(Ghost::Map(on_map)), None),
             Some((DropKind::Put, Place::Into { .. })) if target.is_some() => (Some(Ghost::Window(in_win)), None),
             Some((DropKind::Put, Place::Into { .. })) => (None, None), // (into a bag on the map)
         }
@@ -315,8 +315,10 @@ impl App {
             },
             (Dest::Script(_), _) => Ok(()),
         };
-        if let Err(why) = result {
-            self.notice(why);
+        // (Let go on the Avatar, what won't go stays where it was: DOS says nothing.)
+        match result {
+            Err(why) if !matches!(dest, Dest::To(u8engine::Place::Avatar)) => self.notice(why),
+            _ => {}
         }
         self.dirty = true;
     }
@@ -360,6 +362,9 @@ impl App {
         // It lands on what's drawn under the pointer, if that's a floor, a table or the like
         // ("land"): not a wall, door or person, nor anything hidden behind one.
         let top = under.into_iter().find(|&o| o != id)?;
+        if top == AVATAR {
+            return Some(u8engine::Place::Avatar); // (on his own figure: worn or into his pack)
+        }
         if w.index(top).is_some_and(|i| !w.entry(i).traits.actor) && u8engine::equip::holds(&self.game.data, w, top) {
             return Some(u8engine::Place::Into { container: top, at: gumps::STOW_AT });
         }
@@ -878,8 +883,8 @@ mod tests {
         assert!(a.pending_look.is_none(), "a double click: used, no look");
     }
 
-    /// Climbing (Settings, Game): Classic unless chosen, and a change reaches the game at once
-    /// and goes into the settings.
+    /// Climbing and containers (Settings, Game): Classic unless chosen, and a change reaches the
+    /// game at once and goes into the settings.
     #[test]
     #[ignore]
     fn climbing_is_classic_and_changes_at_once() {
@@ -890,5 +895,9 @@ mod tests {
         assert!(!a.game.world.classic && !a.current_settings().classic_climbing, "Enhanced at once");
         a.change_setting(crate::panel::Setting::Climbing, 1, true);
         assert!(a.game.world.classic && a.current_settings().classic_climbing);
+        // Containers the same way.
+        assert!(!a.game.world.roomy_bags, "Classic by default");
+        a.change_setting(crate::panel::Setting::Containers, 1, true);
+        assert!(a.game.world.roomy_bags && !a.current_settings().classic_containers, "Enhanced at once");
     }
 }

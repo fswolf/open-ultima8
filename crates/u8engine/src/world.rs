@@ -260,6 +260,10 @@ pub struct World {
     /// Climbing, Classic: only what's solid and land carries the Avatar, as in DOS (else ours,
     /// Enhanced: anything solid or land). The game sets it on every map it enters.
     pub classic: bool,
+    /// Containers, Enhanced (ours, not DOS): a bag, pack or chest in another, or going into one,
+    /// takes only the room of what's in it (at least 1), not its own size. Else Classic, as
+    /// DOS ([`equip::room_taken`](crate::equip::room_taken)). The game sets it on every map.
+    pub roomy_bags: bool,
     /// The action each actor last started (walking, standing, an animation).
     last_anim: HashMap<ObjId, usize>,
     /// The way they faced for it.
@@ -355,6 +359,7 @@ impl World {
             seq_back: 0,
             fast_reach: crate::fast_area::DOS_REACH,
             classic: false,
+            roomy_bags: false,
         };
         // Loaded in order: fixed, then movable, then people (ScummVM's loadMap).
         for (i, e) in w.entries.iter_mut().enumerate() {

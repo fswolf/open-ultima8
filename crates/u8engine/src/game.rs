@@ -228,6 +228,11 @@ impl Game {
         self.world.classic = on;
     }
 
+    /// Containers, Classic (as DOS: a bag counts its own size) or Enhanced (only what's in it).
+    pub fn set_classic_containers(&mut self, on: bool) {
+        self.world.roomy_bags = !on;
+    }
+
     /// Does GAMEDAT hold a game (the map's items, the item cache and the people)?
     fn has_game(root: &Path) -> bool {
         ["NONFIXED.DAT", "ITEMCACH.DAT", "NPCDATA.DAT"]

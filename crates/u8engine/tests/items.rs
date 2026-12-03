@@ -726,3 +726,128 @@ fn room_for_a_drag_into_a_bag() {
     out(&mut g, bottle, 128);
     assert_eq!(g.move_item(bottle, into), Err("There's no room for that."));
 }
+
+/// A new game, the Avatar (STR 15) at the docks (11728, 6288, 48) with the second backpack
+/// (two bottles and a cloth bag in it) and a candle in his pack; with `room` the second pack lies
+/// on the floor by him instead. Returns the game, his pack and the second one.
+fn docks(room: bool) -> Option<(Game, u16, u16)> {
+    let dir = std::path::PathBuf::from(std::env::var("U8_DATA").ok()?);
+    let mut g = Game::open(&dir, Some(0), None).ok()?;
+    g.put_avatar(3, (11728, 6288, 48));
+    g.update(1.0 / 30.0, &Input::default());
+    let pack = g.backpack()?;
+    let (second, candle) = (thing(&mut g, 529, 64), thing(&mut g, 605, 64));
+    g.world.move_inside(&g.data, candle, pack, (60, 20));
+    for s in [579, 579, 637] {
+        let t = thing(&mut g, s, 64);
+        g.world.move_inside(&g.data, t, second, (20, 20));
+    }
+    if !room {
+        g.world.move_inside(&g.data, second, pack, (20, 20));
+    }
+    Some((g, pack, second))
+}
+
+/// A `shape` lying `dx` east of the Avatar.
+fn thing(g: &mut Game, shape: u32, dx: i32) -> u16 {
+    let a = g.world.get(AVATAR).unwrap();
+    g.world.add(&g.data, Item { shape, x: a.x + dx, y: a.y, z: a.z, ..Default::default() }, true)
+}
+
+/// What fits where, as DOS has it (claude/containers.md, CONTAIN.C can_hold, WORLD.C
+/// postDragItem): a pack holding a backpack is full, but what's inside it goes up into it; no
+/// room of their own for barrels and chests; a barrel weighs 2550 tenths; a cloth bag needs
+/// room in what it's in too; let go on the Avatar, the full size counts.
+#[test]
+#[ignore]
+fn what_fits_where_as_in_dos() {
+    use u8engine::{DropKind, Place};
+    let into = |c: u16| Place::Into { container: c, at: (30, 30) };
+    let (full, heavy) = (Err("There's no room for that."), Err("That's too heavy."));
+    // State 1: the second pack in the main one.
+    let Some((mut g, pack, second)) = docks(false) else { return };
+    let (cloth, chest) = (thing(&mut g, 536, 64), thing(&mut g, 78, -64));
+    assert_eq!(g.move_item(cloth, into(pack)), full, "T1");
+    assert_eq!(g.move_item(chest, into(pack)), full, "T2");
+    assert_eq!(g.move_item(cloth, into(second)), Ok(()), "T3");
+    let bottle = *g.world.contents(second).iter().find(|&&t| g.world.get(t).unwrap().shape == 579).unwrap();
+    assert_eq!(g.move_item(bottle, into(pack)), Ok(()), "T4: up from the inner pack");
+    // State 2: the second pack on the floor.
+    let Some((mut g, pack, _)) = docks(true) else { return };
+    let (barrel, tall, cloth) = (thing(&mut g, 115, 64), thing(&mut g, 453, -64), thing(&mut g, 536, 64));
+    assert_eq!(g.move_item(barrel, into(pack)), heavy, "T5");
+    assert_eq!(g.move_item(tall, into(pack)), Ok(()), "T6");
+    assert_eq!(g.move_item(cloth, into(pack)), full, "T6 cloth");
+    let Some((mut g, pack, _)) = docks(true) else { return };
+    let (chest, cloth, bag) = (thing(&mut g, 78, -64), thing(&mut g, 536, 64), thing(&mut g, 529, 64));
+    assert_eq!(g.move_item(chest, into(pack)), Ok(()), "T7");
+    assert_eq!(g.move_item(cloth, into(pack)), full, "T7 cloth");
+    assert_eq!(g.move_item(bag, into(pack)), full, "T7 backpack");
+    assert_eq!(g.move_item(cloth, into(chest)), Ok(()), "T7 cloth into the chest");
+    let Some((mut g, pack, _)) = docks(true) else { return };
+    let (bag, c1, c2, chest) =
+        (thing(&mut g, 637, 64), thing(&mut g, 605, 64), thing(&mut g, 605, 64), thing(&mut g, 78, -64));
+    assert_eq!(g.move_item(bag, into(pack)), Ok(()), "T8 bag");
+    assert_eq!(g.move_item(c1, into(bag)), Ok(()), "T8 candle");
+    assert_eq!(g.move_item(chest, into(pack)), Ok(()), "T8 chest");
+    assert_eq!(g.move_item(c2, into(bag)), full, "T8: the pack the bag is in is over");
+    // Let go on the Avatar's figure.
+    let Some((mut g, pack, second)) = docks(true) else { return };
+    let (cloth, candle, tall, chest) =
+        (thing(&mut g, 536, 64), thing(&mut g, 605, 64), thing(&mut g, 453, -64), thing(&mut g, 78, -64));
+    let at = |g: &Game, t: u16| g.world.get(t).map(|it| (it.x, it.y, it.z));
+    let (tall_at, chest_at) = (at(&g, tall), at(&g, chest));
+    assert_eq!(g.move_item(cloth, Place::Avatar), Ok(()), "T9 cloth");
+    assert_eq!(g.move_item(candle, Place::Avatar), Ok(()), "T9 candle");
+    assert!(g.world.container(cloth) == Some(pack) && g.world.container(candle) == Some(pack));
+    assert!(g.move_item(tall, Place::Avatar).is_err() && g.move_item(chest, Place::Avatar).is_err());
+    assert_eq!((at(&g, tall), at(&g, chest)), (tall_at, chest_at), "T9: left where they were");
+    assert_eq!((g.stow(tall), g.stow(chest)), (full, full), "T10");
+    assert_eq!(g.move_item(chest, into(second)), Ok(()), "T11");
+    let cloth = thing(&mut g, 536, 64);
+    assert_eq!(g.move_item(cloth, into(second)), full, "T11 cloth");
+    // T12: out of reach a vase (weight 10) can't be thrown, a candle (2) can.
+    let Some((mut g, _, _)) = docks(true) else { return };
+    g.world.move_to_map(&g.data, 8, (11807, 7143, 48)); // (whoever stands in the way: DOS's state had nobody)
+    let (vase, candle, far) = (thing(&mut g, 229, -64), thing(&mut g, 605, 64), Place::Map((11788, 5988, 48)));
+    assert_eq!((g.drop_kind(vase, far), g.drop_kind(candle, far)), (DropKind::Refused, DropKind::Throw), "T12");
+    // T13: the dead are moved as things on the map, never into anything; the living not at all.
+    let (live, dead) = (5, 7);
+    g.stats.get_mut(dead).unwrap().dead = true;
+    let d = g.world.get(dead).unwrap();
+    let spots = [(64, 0), (0, -64), (0, 64), (-64, 0)].map(|(dx, dy)| Place::Map((d.x + dx, d.y + dy, d.z)));
+    assert!(spots.into_iter().any(|to| g.move_item(dead, to).is_ok()), "T13 set down");
+    let chest = thing(&mut g, 78, -64);
+    for to in [into(g.backpack().unwrap()), into(chest), Place::Avatar] {
+        assert!(g.move_item(dead, to).is_err(), "T13 {to:?}");
+    }
+    assert_eq!(g.can_pick_up(live), Err("You can't move that."), "T13 living");
+    // T14: a barrel is dragged about on the floor within reach.
+    let barrel = thing(&mut g, 115, 64);
+    let b = g.world.get(barrel).unwrap();
+    assert_eq!(g.move_item(barrel, Place::Map((b.x, b.y + 64, b.z))), Ok(()), "T14");
+}
+
+/// Containers Enhanced (ours, not DOS): a bag, pack or chest inside another, or going into one,
+/// takes only the room of what's in it (at least 1). The main pack with the second in it takes
+/// a cloth (T15), and goes on taking things till what it holds, the second pack's things
+/// counted, passes 175 (T16). Classic is what_fits_where_as_in_dos (T17).
+#[test]
+#[ignore]
+fn enhanced_bags_take_only_what_they_hold() {
+    let Some((mut g, pack, second)) = docks(false) else { return };
+    g.set_classic_containers(false);
+    let into = u8engine::Place::Into { container: pack, at: (30, 30) };
+    let cloth = thing(&mut g, 536, 64);
+    assert_eq!(g.move_item(cloth, into), Ok(()), "T15");
+    let held = |g: &Game| u8engine::equip::used_room(&g.data, &g.world, pack);
+    assert_eq!(held(&g), 1.max(u8engine::equip::used_room(&g.data, &g.world, second)) + 10 + 10);
+    for n in 0.. {
+        let (before, candle) = (held(&g), thing(&mut g, 605, 64)); // (candles: light)
+        if before > 175 {
+            assert_eq!(g.move_item(candle, into), Err("There's no room for that."), "T16 after {n}");
+            break;
+        }
+        assert_eq!(g.move_item(candle, into), Ok(()), "T16: {n} in, holding {before}");
+    }
+}

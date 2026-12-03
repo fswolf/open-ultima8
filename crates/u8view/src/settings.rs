@@ -36,6 +36,9 @@ pub struct Settings {
     /// Climbing, Classic: only what's solid and land carries the Avatar, as in DOS; else
     /// Enhanced (ours: anything solid or land).
     pub classic_climbing: bool,
+    /// Containers, Classic: a bag, pack or chest takes its own size in another, as in DOS; else
+    /// Enhanced (only what's in it).
+    pub classic_containers: bool,
     /// Show where the Avatar is and what's going on on the player's Discord profile.
     pub discord: bool,
     /// Where the game's files are, once the player has picked the folder (empty: look for them).
@@ -78,6 +81,7 @@ impl Default for Settings {
             cheats: false,
             restored: false,
             classic_climbing: true,
+            classic_containers: true,
             discord: true,
             data: String::new(),
             finished: false,
@@ -141,6 +145,7 @@ impl Settings {
                 "cheats" => s.cheats = on,
                 "restored" => s.restored = on,
                 "climbing" => s.classic_climbing = v != "enhanced",
+                "containers" => s.classic_containers = v != "enhanced",
                 "discord" => s.discord = on,
                 "data" => s.data = v.to_string(),
                 "language" => s.language = v.chars().take(1).collect::<String>().to_ascii_uppercase(),
@@ -167,7 +172,7 @@ impl Settings {
         format!(
             "# Open Ultima8 settings (written by the game; edit while it isn't running)\n\
              version = 2\nupscaler = {}\nscale = {}\nzoom = {:.2}\nclassic_text = {}\nmusic = {}\neffects = {}\nfootsteps = {}\nvolume = {:.2}\nambience = {:.1}\n\
-             cutaway = {}\nsmooth_camera = {}\nfullscreen = {}\nleft_handed = {}\ngamma = {:.1}\ncolour_fix = {}\ncheats = {}\nrestored = {}\nclimbing = {}\n\
+             cutaway = {}\nsmooth_camera = {}\nfullscreen = {}\nleft_handed = {}\ngamma = {:.1}\ncolour_fix = {}\ncheats = {}\nrestored = {}\nclimbing = {}\ncontainers = {}\n\
              discord = {}\ndata = {}\nfinished = {}\npad = {}\npad_speed = {:.1}\npad_deadzone = {:.2}\nswap_sticks = {}\ntouch_buttons = {}\nlanguage = {}\n\
              speech_font = {}\nspeech_size = {}\n",
             self.upscaler,
@@ -188,6 +193,7 @@ impl Settings {
             self.cheats,
             self.restored,
             if self.classic_climbing { "classic" } else { "enhanced" },
+            if self.classic_containers { "classic" } else { "enhanced" },
             self.discord,
             self.data,
             self.finished,
@@ -256,6 +262,7 @@ mod tests {
             language: "G".into(),
             restored: true,
             classic_climbing: false,
+            classic_containers: false,
             footsteps: false,
             speech_font: true,
             speech_size: 3,
@@ -271,6 +278,7 @@ mod tests {
         assert_eq!(Settings::parse(&two.to_text()).zoom, 2.0, "now 2 chosen stays chosen");
         assert_eq!(Settings::parse("volume = 0.6\n").ambience, 0.5, "background sounds default to half");
         assert!(Settings::parse("volume = 0.6\n").classic_climbing, "climbing: Classic unless chosen");
+        assert!(Settings::parse("volume = 0.6\n").classic_containers, "containers: Classic unless chosen");
         let pad = Settings::parse("pad_speed = 7\npad_deadzone = -1\n");
         assert_eq!(
             (pad.pad, pad.pad_speed, pad.pad_deadzone),

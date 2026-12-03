@@ -44,6 +44,8 @@ pub enum Setting {
     Restored,
     /// Climbing: Classic (as DOS) or Enhanced.
     Climbing,
+    /// Containers: Classic (as DOS) or Enhanced.
+    Containers,
     Discord,
     Editor,
     /// The language played in (a translated install's, or English).
@@ -59,8 +61,8 @@ pub const ON_TAB: [&[Setting]; 4] = {
         &[Music, Volume, Song, Effects, Footsteps, Ambience],
         &[Buttons, Pad, PadSpeed, Deadzone, SwapSticks, TouchButtons],
         &[
-            TextStyle, SpeechFont, SpeechSize, Cutaway, Roofs, Follow, Climbing, Cheats, Restored, Discord, Editor,
-            Language,
+            TextStyle, SpeechFont, SpeechSize, Cutaway, Roofs, Follow, Climbing, Containers, Cheats, Restored, Discord,
+            Editor, Language,
         ],
     ]
 };
@@ -422,7 +424,7 @@ mod tests {
         for (i, s) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(s), "{s:?} twice");
         }
-        assert_eq!(all.len(), 32);
+        assert_eq!(all.len(), 33);
     }
 
     /// The keys: up and down choose, left and right change (stopping at the ends), Enter goes on

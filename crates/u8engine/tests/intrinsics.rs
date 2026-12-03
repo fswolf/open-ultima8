@@ -240,12 +240,10 @@ fn things_go_into_containers_by_room_and_weight() {
     assert_eq!(into(&mut g, barrel, chest), 0, "no room");
     assert_eq!(into(&mut g, coin, chest), 1);
     assert_eq!(g.world.container(coin), Some(chest));
-    // …and the Avatar can only carry so much: a barrel fits a backpack (ScummVM's allowance)
-    // but not on a weakling's back.
-    g.stats.get_mut(AVATAR).unwrap().str = 1;
-    assert_eq!(into(&mut g, barrel, pack), 0, "too heavy");
+    // …and the Avatar can only carry so much: a barrel weighs 2550 tenths (DOS), more than
+    // even the strongest carries.
     g.stats.get_mut(AVATAR).unwrap().str = 25;
-    assert_eq!(into(&mut g, barrel, pack), 1);
+    assert_eq!(into(&mut g, barrel, pack), 0, "too heavy");
     // setEquip: only into a free slot.
     let weapon = (1..1024).find(|&s| g.data.typeflags.get(s).equip == 6).unwrap();
     let held = u8engine::equip::worn(&g.data, &g.world, AVATAR, u8engine::equip::Slot::Weapon);

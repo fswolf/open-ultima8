@@ -72,6 +72,9 @@ pub enum Place {
     Into { container: ObjId, at: (i32, i32) },
     /// On the map, its base at this point.
     Map((i32, i32, i32)),
+    /// Let go on the Avatar's own figure on the map: worn or into his backpack, if it will go,
+    /// else it stays where it was ([`Game::onto_avatar`]).
+    Avatar,
 }
 
 impl Game {
@@ -97,9 +100,14 @@ impl Game {
     /// [`move_item`](Self::move_item) once who saw has been told.
     fn put_item(&mut self, id: ObjId, to: Place) -> Result<(), &'static str> {
         self.check_move(id, to)?;
+        let onto = match to {
+            Place::Avatar => Some(self.onto_avatar(id)?),
+            _ => None,
+        };
         let lifted = self.lift(id);
         match to {
             Place::Into { container, at } => self.world.move_inside(&self.data, id, container, at),
+            Place::Avatar => self.avatar_takes(id, onto),
             Place::Map(at) if !self.reaches(at) => {
                 self.fling(id, at, lifted);
                 return Ok(());
@@ -144,13 +152,14 @@ impl Game {
         self.hurl(id, missile(from, to, speed, THROW_GRAVITY).0, THROW_GRAVITY, None);
     }
 
-    /// Where the Avatar throws `id` at `to` from and how hard (64 − its weight + STR): beside
+    /// Where the Avatar throws `id` at `to` from and how hard (64 − its weight in tenths, what's
+    /// in it too, + STR; at least 1): beside
     /// him on the side towards `to` (the way it's farther), centred on him the other way, half
     /// his height up (WORLD.C dragItem).
     fn throw_from(&self, id: ObjId, to: (i32, i32, i32)) -> Option<((i32, i32, i32), i32)> {
         let (a, it) = (self.world.get(AVATAR)?, self.world.get(id)?);
         let str = self.stats.get(AVATAR).map_or(10, |s| s.str as i32);
-        let weight = (equip::weight(&self.data, &self.world, id) / 10) as i32;
+        let weight = equip::weight(&self.data, &self.world, id) as i32;
         let ((ax, ay, az), (ix, iy, _)) =
             (self.data.typeflags.get(a.shape).dims(), self.data.typeflags.get(it.shape).dims());
         let mut from = (a.x, a.y, a.z + (az >> 1));
@@ -201,6 +210,8 @@ impl Game {
                 equip::has_room(&self.data, w, id, container, true)?;
                 self.check_load(id, container)?;
             }
+            // On the Avatar: DOS shows nothing while it's held there and decides on letting go.
+            Place::Avatar => {}
             // Within reach: room there. (WORLD.C asks canReach with the spot too, but that line
             // starts inside the Avatar, who is its target: DOS puts things past a stair step in
             // the way, so it's taken as always clear.)
@@ -283,14 +294,22 @@ impl Game {
             return Ok(());
         }
         let part = self.part_of(id, n);
-        if let Err(why) = self.check_move(part, to) {
-            self.world.remove(part);
-            return Err(why);
-        }
+        let onto = match self.check_move(part, to) {
+            Ok(()) if to == Place::Avatar => self.onto_avatar(part).map(Some),
+            ok => ok.map(|_| None),
+        };
+        let onto = match onto {
+            Ok(onto) => onto,
+            Err(why) => {
+                self.world.remove(part);
+                return Err(why);
+            }
+        };
         self.take_from(id, n);
         self.trigger(part, event::COMBINE);
         match to {
             Place::Into { container, at } => self.world.move_inside(&self.data, part, container, at),
+            Place::Avatar => self.avatar_takes(part, onto),
             Place::Map(at) if !self.reaches(at) => {
                 self.fling(part, at, Lifted::default());
                 return Ok(());
@@ -481,6 +500,53 @@ impl Game {
         Ok(())
     }
 
+    /// Where `id` let go on the Avatar's figure goes (WORLD.C postDragItem, CONTAIN.C can_hold):
+    /// something worn into its slot if that's free, else (and anything else) into the backpack,
+    /// its full size counting, not a drag's; Some(slot spot) to wear it, None for the pack. Too
+    /// heavy, no room, or a body: Err, and it stays where it was. With no backpack he gets one
+    /// first, whatever happens next.
+    pub fn onto_avatar(&mut self, id: ObjId) -> Result<Option<(i32, i32)>, &'static str> {
+        let pack = match self.backpack() {
+            Some(p) => p,
+            None => {
+                let it = u8data::map::Item { shape: equip::BACKPACK, ..Default::default() };
+                let p = self.world.add(&self.data, it, false);
+                self.world.move_inside(&self.data, p, AVATAR, equip::BACKPACK_SPOT);
+                self.mark_worn(p);
+                p
+            }
+        };
+        let (gd, w) = (&self.data, &self.world);
+        if id < 256 {
+            return Err("It won't go there."); // (a person never goes in anything)
+        }
+        let shape = w.get(id).ok_or("It's gone.")?.shape;
+        if let Some(slot) = equip::Slot::of(gd, shape) {
+            self.check_load(id, AVATAR)?;
+            if equip::worn(gd, w, AVATAR, slot).is_none_or(|o| o == id) {
+                return Ok(Some(slot.spot()));
+            }
+        }
+        equip::has_room(gd, w, id, pack, false)?;
+        self.check_load(id, pack)?;
+        Ok(None)
+    }
+
+    /// Put `id` where [`onto_avatar`](Self::onto_avatar) said: worn, or at the backpack's top left.
+    fn avatar_takes(&mut self, id: ObjId, onto: Option<Option<(i32, i32)>>) {
+        match onto.flatten() {
+            Some(at) => {
+                self.world.move_inside(&self.data, id, AVATAR, at);
+                self.mark_worn(id);
+            }
+            None => {
+                if let Some(pack) = self.backpack() {
+                    self.world.move_inside(&self.data, id, pack, (0, 0));
+                }
+            }
+        }
+    }
+
     /// Wear or wield `id` (it must have a slot); what was in that slot goes into the backpack.
     pub fn equip(&mut self, id: ObjId) -> Result<(), &'static str> {
         self.can_pick_up(id)?;
@@ -514,7 +580,14 @@ impl Game {
     pub fn stow(&mut self, id: ObjId) -> Result<(), &'static str> {
         match self.backpack() {
             Some(pack) if pack == id => Ok(()),
-            Some(pack) => self.move_item(id, Place::Into { container: pack, at: STOW_AT }),
+            Some(pack) => {
+                // (Its full size, as on the Avatar's figure: not a drag's count. Who saw is told
+                // first, whether it goes or not.)
+                self.can_pick_up(id)?;
+                self.let_go(id);
+                equip::has_room(&self.data, &self.world, id, pack, false)?;
+                self.put_item(id, Place::Into { container: pack, at: STOW_AT })
+            }
             None if equip::holds(&self.data, &self.world, id) => {
                 self.can_pick_up(id)?;
                 self.let_go(id);
@@ -529,13 +602,18 @@ impl Game {
         self.check_load(id, AVATAR)?;
         let lifted = self.lift(id);
         self.world.move_inside(&self.data, id, AVATAR, at);
+        self.mark_worn(id);
+        self.set_down(id, lifted);
+        Ok(())
+    }
+
+    /// `id`, on the Avatar, is worn.
+    fn mark_worn(&mut self, id: ObjId) {
         if let Some(mut it) = self.world.get(id) {
             it.flags |= item_flag::EQUIPPED;
             it.z = equip::worn_z(&self.data, it.shape);
             self.world.set(&self.data, id, it);
         }
-        self.set_down(id, lifted);
-        Ok(())
     }
 
     /// The player moved `id`: loot taken from a body is no longer thrown away with it.
@@ -583,8 +661,15 @@ impl Game {
         let e = w.entry(w.index(id).ok_or("It's gone.")?);
         let tf = self.data.typeflags.get(it.shape);
         // (Nothing of no weight either: tables, beds, doors, thrones; ScummVM's canDrag, and DOS
-        // leaves Devon's table where it is.)
-        if e.traits.actor || e.traits.egg || e.origin != Origin::Movable || tf.has(flag::FIXED) || tf.weight == 0 {
+        // leaves Devon's table where it is.) The dead are moved as things are, not from under the
+        // Avatar (WORLD.C preDragItem); the living not at all.
+        let dead = e.traits.actor && id != AVATAR && self.stats.get(id).is_some_and(|s| s.dead);
+        let movable = dead || !e.traits.actor && e.origin == Origin::Movable;
+        if !movable || e.traits.egg || tf.has(flag::FIXED) || tf.weight == 0 {
+            return Err("You can't move that.");
+        }
+        let a = w.index(AVATAR).map(|i| w.entry(i).bounds());
+        if dead && a.is_some_and(|a| e.bounds().overlaps_xy(&a) && e.bounds().z1 <= a.z0) {
             return Err("You can't move that.");
         }
         if !self.within_reach(id) {

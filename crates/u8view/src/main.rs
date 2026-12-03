@@ -172,6 +172,8 @@ struct App {
     restored: bool,
     /// Climbing, Classic or Enhanced (Settings; `Game::set_classic_climbing`).
     classic_climbing: bool,
+    /// Containers, Classic or Enhanced (Settings; `Game::set_classic_containers`).
+    classic_containers: bool,
     /// Discord Rich Presence (Settings), and the link to Discord.
     discord: bool,
     presence: presence::Presence,
@@ -325,6 +327,7 @@ impl App {
             cheats: false,
             restored: false,
             classic_climbing: true,
+            classic_containers: true,
             discord: true,
             presence: presence::Presence::start(),
             mods: input::Mods::default(),

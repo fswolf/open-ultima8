@@ -66,8 +66,6 @@ pub fn worn(gd: &GameData, world: &World, who: ObjId, slot: Slot) -> Option<ObjI
 
 /// Keyrings: what's on them weighs nothing.
 const KEYRING: u32 = 79;
-/// Barrels count as 30, whatever's in them (ScummVM's reading).
-const BARREL: u32 = 115;
 
 /// Weight of an item and everything in it, in tenths (the paperdoll shows a tenth of the total,
 /// rounded up: castle game 34.4 → WGHT 35, new game 1): TYPEFLAG byte 6 × 10; coins and other quantities weigh that per hundred
@@ -79,7 +77,6 @@ pub fn weight(gd: &GameData, world: &World, id: ObjId) -> u32 {
     let own = match info.family {
         family::QUANTITY => (w * q).div_ceil(10),
         family::REAGENT => w * q,
-        _ if it.shape == BARREL => 300,
         _ => w * 10,
     };
     if it.shape == KEYRING {
@@ -118,9 +115,6 @@ pub fn capacity(gd: &GameData, it: &u8data::map::Item) -> u32 {
     }
 }
 
-/// Barrels and chests: the Avatar can carry one in its backpack (ScummVM: room 500 for them).
-const HAULED: [u32; 3] = [BARREL, 78, 117];
-
 /// Could `id` go into `into` (ScummVM's CanAddItem)? Never a person, nor a bag into itself or
 /// something in it, and on the Avatar itself only what it wears and a pack. With `check` (scripts'
 /// legalMoveToContainer) it must also fit by volume ([`has_room`], which the player's moves
@@ -155,26 +149,31 @@ pub fn can_add(
     Ok(())
 }
 
-/// Is there room in container `into` for `id` by volume (CONTAIN.C can_hold): its room less
-/// what's in it must be at least what `id` takes ([`room_taken`]); so a bag over full takes
-/// nothing (the castle save's backpack, 188 of 175 with a bag inside, until that bag comes out).
+/// Is there room in container `into` for `id` by volume (CONTAIN.C can_hold): anything already
+/// in it, at any depth, always is (so a thing goes up from a bag inside into the one outside);
+/// else its room less what's in it must be at least what `id` takes ([`room_taken`]), so a bag
+/// over full takes nothing (the castle save's backpack, 188 of 175 with a bag inside, until
+/// that bag comes out). A soft bag (no room of its own in TYPEFLAG, the cloth bag) inside
+/// something needs room in that too, and so on up to a person.
 /// `drag`: the player's drag into a window, which DOS asks about the see-through copy (EDITEM.C,
 /// WORLD.C preDragItem: invisible, so no size of its own, but what's in it): only what `id`
 /// holds counts; a pile, though, by its size (DOS's slider takes no more than fits). People
 /// hold things by their slots, not volume.
 pub fn has_room(gd: &GameData, world: &World, id: ObjId, into: ObjId, drag: bool) -> Result<(), &'static str> {
-    if into < 256 || world.container(id) == Some(into) {
+    if into < 256 || world.is_inside(id, into) {
         return Ok(());
     }
     let (Some(it), Some(c)) = (world.get(id), world.get(into)) else { return Err("It's gone.") };
     let pile = it.quality > 1 && matches!(gd.typeflags.get(it.shape).family, family::QUANTITY | family::REAGENT);
-    let need = if drag && !pile { used_room(gd, world, id) } else { room_taken(gd, world, id) };
-    let pack = world.contents(AVATAR).into_iter().find(|&k| holds(gd, world, k));
-    let room = if HAULED.contains(&it.shape) && pack == Some(into) { 500 } else { capacity(gd, &c) };
-    if used_room(gd, world, into) + need > room {
+    let roomy = world.roomy_bags && holds(gd, world, id);
+    let need = if drag && !pile && !roomy { used_room(gd, world, id) } else { room_taken(gd, world, id) };
+    if used_room(gd, world, into) + need > capacity(gd, &c) {
         return Err("There's no room for that.");
     }
-    Ok(())
+    match world.container(into) {
+        Some(up) if gd.typeflags.get(c.shape).volume == 0 => has_room(gd, world, id, up, drag),
+        _ => Ok(()),
+    }
 }
 
 /// How much of container `c`'s room its contents take, each by [`room_taken`].
@@ -183,9 +182,14 @@ pub fn used_room(gd: &GameData, world: &World, c: ObjId) -> u32 {
 }
 
 /// Room `id` takes in a container: its own size or what's in it, whichever is more (CONTAIN.C
-/// getTotalContentsVolume).
+/// getTotalContentsVolume). Containers Enhanced, a bag, pack or chest only what's in it, at
+/// least 1.
 pub fn room_taken(gd: &GameData, world: &World, id: ObjId) -> u32 {
-    world.get(id).map_or(0, |it| volume(gd, &it)).max(used_room(gd, world, id))
+    let inside = used_room(gd, world, id);
+    match world.roomy_bags && holds(gd, world, id) {
+        true => inside.max(1),
+        false => world.get(id).map_or(0, |it| volume(gd, &it)).max(inside),
+    }
 }
 
 /// The backpack (the one bag a person wears).
