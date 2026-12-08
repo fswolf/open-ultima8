@@ -53,7 +53,7 @@ pub enum Setting {
 }
 
 /// The tabs, and the settings on each (the last tab lists the controls).
-pub const TABS: [&str; 5] = ["Video", "Sound", "Controls", "Game", "Keys"];
+pub const TABS: [&str; 5] = ["Graphics", "Sound", "Controls", "Game", "Keys"];
 pub const ON_TAB: [&[Setting]; 4] = {
     use Setting::*;
     [

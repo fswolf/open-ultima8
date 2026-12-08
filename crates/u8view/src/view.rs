@@ -53,6 +53,17 @@ impl Mode {
         let i = Self::ALL.iter().position(|&m| m == self).unwrap_or(0) as i32;
         Self::ALL[(i + d).rem_euclid(Self::ALL.len() as i32) as usize]
     }
+    /// As the settings show it.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Nearest => "Off (sharp pixels)",
+            Self::Smooth => "Smooth",
+            Self::XbrzSprites => "xBRZ (sprites)",
+            Self::Xbr => "xBR (whole screen)",
+            Self::Crt => "CRT monitor",
+        }
+    }
+    /// As the settings file has it.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Nearest => "nearest",

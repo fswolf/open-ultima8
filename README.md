@@ -47,7 +47,7 @@ it look and handle as if it were made this decade.
   button the mouse and keyboard have is on the pad. Plug it in or out while you play.
 - **Readable.** Books and scrolls in a clean book typeface at your screen's full resolution;
   speech placed over whoever's speaking, and hidden when they're on another floor.
-- **Quieter.** Fireplaces, dripping water and other background sounds well below other effects, fading fast with distance, with their own "Background sounds" level in the settings. Footsteps (the original's) at half volume walking, and a switch to turn them off.
+- **Quieter.** Fireplaces, dripping water and other background sounds well below other effects, fading fast with distance, with their own "Ambient sounds" level in the settings. Footsteps (the original's) at half volume walking, and a switch to turn them off.
 - **Lost content, if you want it.** An option (off by default) puts back pieces the original has
   every word and picture for but never links up: the Key of the Necromancer, the walking dead,
   lines for Mordea's death. See [Restored content](#restored-content).
@@ -200,11 +200,11 @@ reach) and to a red cross where it won't go, as in the original. Drag a window b
 double-click the frame to close it. The button under the paperdoll's stats shows the health and
 mana gauge.
 
-The **settings panel** (F1, or Esc → Options) sits over the game with tabs: Video (look,
-interface size, zoom, full screen, brightness, colour fix, smooth camera), Sound (music, volume,
-song, effects, footsteps on or off, background sounds), Controls (mouse hand, the controller's pointer speed, dead
-zone and walking stick, touch screen buttons), Game (reply style, see inside, roofs, camera,
-cheats, Discord status) and Keys (every control on keyboard, mouse, pad and touch). Up and down
+The **settings panel** (F1, or Esc → Options) sits over the game with tabs: Graphics (upscaler,
+menu and text size, zoom, full screen, brightness, colour correction, smooth camera), Sound (music, volume,
+song, effects, footsteps on or off, ambient sounds), Controls (mouse hand, the controller's pointer speed, dead
+zone and walking stick, touch screen buttons), Game (dialogue choices, speech font, see inside, roofs, camera,
+climbing, containers, cheats, Discord status) and Keys (every control on keyboard, mouse, pad and touch). Up and down
 choose, left and right change, Tab or Q and E switch tabs; the mouse, a pad (D-pad, A, LB/RB,
 B) and touch work it too. Settings are remembered in `open-ultima8/settings.cfg` under
 `~/.config` on Linux and macOS, and under `%APPDATA%` on Windows.
@@ -278,8 +278,8 @@ monsters, jumping and climbing, music, sound and voices, the intro and ending fi
 |---|---|
 | Flex archives, palette, shapes, typeflags | ✅ |
 | Map loading (FIXED.DAT + GLOB.FLX), isometric depth sort | ✅ |
-| Upscaling (F2 or Settings → Look): nearest (crisp at any zoom) / smooth / xBRZ per sprite (seamless, made on the CPU) / xBR and CRT scanlines on the GPU (worked out per screen pixel, any zoom, no CPU cost). In nearest and xBRZ the world is drawn at the zoom, so walking glides by fractions of a game pixel when zoomed in | ✅ |
-| Zoom: mouse wheel or +/-, 1× to 8× in steps that pass every whole size (eases smoothly; about the pointer with a free camera; big screens don't zoom out past 1920×1200 of world); crisp pixels at in-between sizes (sharp bilinear on the GPU); windows, speech and menus keep their own size (Settings → Interface size) | ✅ |
+| Upscaling (F2 or Settings → Graphics → Upscaler): off (crisp at any zoom) / smooth / xBRZ per sprite (seamless, made on the CPU) / xBR and CRT scanlines on the GPU (worked out per screen pixel, any zoom, no CPU cost). In nearest and xBRZ the world is drawn at the zoom, so walking glides by fractions of a game pixel when zoomed in | ✅ |
+| Zoom: mouse wheel or +/-, 1× to 8× in steps that pass every whole size (eases smoothly; about the pointer with a free camera; big screens don't zoom out past 1920×1200 of world); crisp pixels at in-between sizes (sharp bilinear on the GPU); windows, speech and menus keep their own size (Settings → Graphics → Menu and text size) | ✅ |
 | Translucent effect pixels (xform palette), editor-only markers hidden | ✅ |
 | wgpu viewer (scroll the world) | ✅ |
 | NONFIXED items + NPCs from your save (GAMEDAT) | ✅ |
@@ -329,7 +329,7 @@ monsters, jumping and climbing, music, sound and voices, the intro and ending fi
 - Books and scrolls in a modern typeface (the page art and paging are the original's). Books
   get a leather cover round the original's open pages, and the page corners turn up where
   there are more pages; the left one turns back, which the original can't.
-- Optional enhanced speech text (Settings, Game: Speech text, Text size): speech and replies in a
+- Optional enhanced speech text (Settings → Game → Speech font, Speech text size): speech and replies in a
   clean modern typeface, small to huge, in each speaker's colour. Off by default: the
   original's fonts.
 - Background loops (fires, water drips) at half volume. The original plays them twice as loud as
@@ -361,7 +361,7 @@ Come talk about the project, report bugs or share screenshots on the
 
 While Discord is running, your profile shows where you are ("In Tenebrae"), what you're doing
 (exploring, in combat, talking, reading...), health and mana, and how long you've played. Turn it
-off in Settings → Game → Discord status. It only talks to the Discord app on your own computer.
+off in Settings → Game → Show game in Discord status. It only talks to the Discord app on your own computer.
 
 ## Building from source
 

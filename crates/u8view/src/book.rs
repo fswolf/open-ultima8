@@ -220,7 +220,7 @@ impl App {
     fn setting_row(&self, s: panel::Setting) -> Option<(&'static str, String)> {
         use panel::Setting::*;
         let v = &self.view;
-        let on = |b: bool| if b { "on" } else { "off" }.to_string();
+        let on = |b: bool| if b { "On" } else { "Off" }.to_string();
         let tenths = |f: f32| format!("{}%", (f * 10.0).round() * 10.0);
         #[cfg(feature = "audio")]
         let percent = |f: f32| format!("{}%", (f * 100.0).round());
@@ -230,65 +230,65 @@ impl App {
         let audio: Option<&()> = None;
         let pad = cfg!(feature = "gamepad").then_some(&self.pad);
         Some(match s {
-            Upscaler => ("Look", v.mode.name().into()),
-            Scale => ("Interface size", format!("x{}{}", v.scale, if self.auto_scale { " (auto)" } else { "" })),
+            Upscaler => ("Upscaler", v.mode.label().into()),
+            Scale => ("Menu and text size", format!("x{}{}", v.scale, if self.auto_scale { " (auto)" } else { "" })),
             Zoom => (
                 "Zoom",
                 format!("x{}{}", (v.zoom_to * 100.0).round() / 100.0, if self.auto_zoom { " (auto)" } else { "" }),
             ),
             Fullscreen => ("Full screen", on(self.fullscreen)),
             Brightness => ("Brightness", format!("{:.1}", v.gamma)),
-            ColourFix => ("Colour fix", on(v.colour_fix)),
+            ColourFix => ("Colour correction", on(v.colour_fix)),
             SmoothCamera => ("Smooth camera", on(v.smooth)),
-            FrameTime => ("Frame time in the title", on(v.stats)),
+            FrameTime => ("Show frame time in title bar", on(v.stats)),
             #[cfg(feature = "audio")]
             Music => {
                 let a = audio?;
-                ("Music", if a.music_ready { on(a.music_on()) } else { "no SoundFont".into() })
+                ("Music", if a.music_ready { on(a.music_on()) } else { "No SoundFont".into() })
             }
             #[cfg(feature = "audio")]
             Volume => ("Music volume", percent(audio?.volume)),
             #[cfg(feature = "audio")]
             Song => {
                 let a = audio?;
-                ("Song", a.current.and_then(|i| a.songs.get(i)).map_or("none".into(), |s| s.name.clone()))
+                ("Song", a.current.and_then(|i| a.songs.get(i)).map_or("None".into(), |s| s.name.clone()))
             }
             #[cfg(feature = "audio")]
             Effects => ("Sound effects", on(audio?.sfx_on)),
             #[cfg(feature = "audio")]
             Footsteps => ("Footsteps", on(audio?.steps_on)),
             #[cfg(feature = "audio")]
-            Ambience => ("Background sounds", tenths(audio?.ambience)),
+            Ambience => ("Ambient sounds", tenths(audio?.ambience)),
             #[cfg(not(feature = "audio"))]
             Music | Volume | Song | Effects | Footsteps | Ambience => {
                 audio?;
                 return None;
             }
-            Buttons => ("Mouse buttons", if self.swapped { "left-handed" } else { "right-handed" }.into()),
+            Buttons => ("Mouse buttons", if self.swapped { "Left-handed" } else { "Right-handed" }.into()),
             Pad => ("Controller", on(pad?.on)),
             PadSpeed => ("Pointer speed", tenths(pad?.speed)),
-            Deadzone => ("Stick dead zone", tenths(pad?.deadzone)),
-            SwapSticks => ("Walk with", if pad?.swap { "right stick" } else { "left stick" }.into()),
+            Deadzone => ("Stick deadzone", tenths(pad?.deadzone)),
+            SwapSticks => ("Walk with", if pad?.swap { "Right stick" } else { "Left stick" }.into()),
             TouchButtons => ("Touch screen buttons", on(self.touch.buttons)),
             TextStyle => {
                 let classic = self.ui.as_ref().is_some_and(|u| u.style == ui::Style::Classic);
-                ("Replies", if classic { "classic" } else { "numbered" }.into())
+                ("Dialogue choices", if classic { "Classic" } else { "Numbered" }.into())
             }
-            SpeechFont => ("Speech text", if self.ui.as_ref()?.typed() { "enhanced" } else { "original" }.into()),
-            SpeechSize => ("Text size", ui::SPEECH_SIZES[self.ui.as_ref()?.speech_size].0.into()),
+            SpeechFont => ("Speech font", if self.ui.as_ref()?.typed() { "Clear" } else { "Original" }.into()),
+            SpeechSize => ("Speech text size", ui::SPEECH_SIZES[self.ui.as_ref()?.speech_size].0.into()),
             Cutaway => ("See inside buildings", on(v.cutaway)),
-            Roofs => ("Roofs", if v.opts.roofs { "shown" } else { "hidden" }.into()),
-            Follow => ("Camera", if v.follow { "on the Avatar" } else { "free" }.into()),
+            Roofs => ("Roofs", if v.opts.roofs { "Shown" } else { "Hidden" }.into()),
+            Follow => ("Camera", if v.follow { "Follow the Avatar" } else { "Free" }.into()),
             Cheats => ("Cheats", on(self.cheats)),
             Restored => ("Restored content", on(self.restored)),
             Climbing => ("Climbing", if self.classic_climbing { "Classic" } else { "Enhanced" }.into()),
             Containers => ("Containers", if self.classic_containers { "Classic" } else { "Enhanced" }.into()),
-            Discord => ("Discord status", on(self.discord)),
-            Editor => ("Editor view", on(v.opts.editor)),
+            Discord => ("Show game in Discord status", on(self.discord)),
+            Editor => ("Show hidden editor objects", on(v.opts.editor)),
             Language => {
                 let (now, next) = (u8data::lang::of(&self.root), self.settings.language.chars().next());
                 let next = next.filter(|c| u8data::lang::available(&self.root).contains(c)).unwrap_or(now);
-                let later = if next == now { "" } else { " (next start)" };
+                let later = if next == now { "" } else { " (on restart)" };
                 ("Language", format!("{}{later}", u8data::lang::name(next)))
             }
         })
