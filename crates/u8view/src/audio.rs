@@ -111,11 +111,11 @@ const AMBIENT: f32 = 0.25;
 /// The music volume's step, in the settings and on the keys (9 and 0).
 pub const VOLUME_STEP: f32 = 0.05;
 
-/// Effects that repeat on their own and grate: background sounds too.
 /// Footsteps' levels against other effects, walking and running.
 const WALK_STEP: f32 = 0.5;
 const RUN_STEP: f32 = 0.8;
 
+/// Effects that repeat on their own and grate: background sounds too.
 const QUIETER: [u16; 2] = [
     0x7a, // the hourglass's tick (HOURGLAS, as it turns; nothing else plays it)
     0xa3, // dripping water (DRIPS, DRIPS2: each drip as it animates)

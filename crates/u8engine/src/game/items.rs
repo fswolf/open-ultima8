@@ -152,10 +152,9 @@ impl Game {
         self.hurl(id, missile(from, to, speed, THROW_GRAVITY).0, THROW_GRAVITY, None);
     }
 
-    /// Where the Avatar throws `id` at `to` from and how hard (64 − its weight in tenths, what's
-    /// in it too, + STR; at least 1): beside
-    /// him on the side towards `to` (the way it's farther), centred on him the other way, half
-    /// his height up (WORLD.C dragItem).
+    /// Where the Avatar throws `id` at `to` from and how hard (64 − its weight in tenths, what's in
+    /// it too, + STR; at least 1): beside him on the side towards `to` (the way it's farther),
+    /// centred on him the other way, half his height up (WORLD.C dragItem).
     fn throw_from(&self, id: ObjId, to: (i32, i32, i32)) -> Option<((i32, i32, i32), i32)> {
         let (a, it) = (self.world.get(AVATAR)?, self.world.get(id)?);
         let str = self.stats.get(AVATAR).map_or(10, |s| s.str as i32);

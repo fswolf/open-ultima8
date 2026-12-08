@@ -307,12 +307,12 @@ impl Game {
         // (Not steered while falling.)
         let falling = self.flights.iter().any(|f| f.id == AVATAR);
         let input = if self.in_stasis() { Input::default() } else { *input };
-        let strength = self.stats.get(AVATAR).map_or(0, |s| s.str as i32);
+        let (strength, airwalk) = self.stats.get(AVATAR).map_or((0, false), |s| (s.str as i32, s.airwalk));
         let avatar_moved = match &mut self.avatar {
             // (Falling, only the move button counts: held, he may catch a ledge.)
             Some(a) if !self.avatar_dead && falling => a.keep_holding(&mut self.world, input.dir.is_some()),
             Some(a) if !self.avatar_dead => {
-                a.strength = strength;
+                (a.strength, a.airwalk) = (strength, airwalk);
                 a.update(&self.data, &mut self.world, &input, dt)
             }
             _ => false,

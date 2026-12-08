@@ -38,6 +38,25 @@ struct Win {
     gump: u32,
     /// Top-left, game pixels in the view.
     at: (i32, i32),
+    /// Where it's remembered when closed.
+    spot: Spot,
+}
+
+/// What a window's place is remembered by (ours: DOS opens them afresh). The Avatar's things
+/// by their shape, as they're numbered again on each map; others by their number on this map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Spot {
+    Carried(u32),
+    Map(ObjId),
+}
+
+impl Spot {
+    pub fn of(world: &World, id: ObjId) -> Spot {
+        match world.get(id).filter(|_| world.root(id) == u8engine::world::AVATAR) {
+            Some(it) => Spot::Carried(it.shape),
+            None => Spot::Map(id),
+        }
+    }
 }
 
 /// What dropping a carried item on a window does.
@@ -112,6 +131,8 @@ pub enum Hit {
 #[derive(Default)]
 pub struct Windows {
     wins: Vec<Win>,
+    /// Where each window was when last closed: it opens there again.
+    spots: std::collections::HashMap<Spot, (i32, i32)>,
     /// Where the health and mana gauge is (top-left), when it's showing.
     pub gauge: Option<(i32, i32)>,
     /// Show editor-only things in windows (trap markers in chests), as the editor view does.
@@ -119,16 +140,22 @@ pub struct Windows {
 }
 
 impl Windows {
-    /// Open (or bring to the front) `item`'s window in a vw×vh view: near the middle, or by
-    /// the window of `parent` (what it's in) or the one on top.
-    pub fn open(&mut self, art: &GumpArt, item: ObjId, gump: u32, parent: Option<ObjId>, (vw, vh): (u32, u32)) {
+    /// Open (or bring to the front) `item`'s window in a vw×vh view: where it was when last
+    /// closed (unless another window's there), else near the middle, or by the window of
+    /// `parent` (what it's in) or the one on top.
+    pub fn open(&mut self, art: &GumpArt, item: ObjId, gump: u32, parent: Option<ObjId>, spot: Spot, view: (u32, u32)) {
         if let Some(i) = self.wins.iter().position(|w| w.item == item) {
             let w = self.wins.remove(i);
             self.wins.push(w);
             return;
         }
         let (w, h) = art.size(gump);
-        let (vw, vh) = (vw as i32, vh as i32);
+        let (vw, vh) = (view.0 as i32, view.1 as i32);
+        let in_view = |(x, y): (i32, i32)| (x.min(vw - w).max(0), y.min(vh - h).max(0));
+        let free = |at: &(i32, i32)| self.wins.iter().all(|o| o.at != *at);
+        if let Some(at) = self.spots.get(&spot).copied().map(in_view).filter(free) {
+            return self.wins.push(Win { item, gump, at, spot });
+        }
         let k = self.wins.len() as i32 * 16;
         let mut at = ((vw - w) / 2 + k - 40, (vh - h) / 2 + k - 30);
         // Beside the window it was in (else the one on top): right, else left, else below, if
@@ -149,20 +176,28 @@ impl Windows {
             let bag_in = parent.filter(|p| p.gump != PAPERDOLL);
             at = tries.into_iter().find(|&p| fits(p)).unwrap_or(bag_in.map_or(at, |p| p.at));
         }
-        let at = (at.0.min(vw - w).max(0), at.1.min(vh - h).max(0)); // (in the view)
-        self.wins.push(Win { item, gump, at });
+        self.wins.push(Win { item, gump, at: in_view(at), spot });
     }
 
-    /// Close `item`'s window. True if it was open.
+    /// Close `item`'s window (its place remembered). True if it was open.
     pub fn close(&mut self, item: ObjId) -> bool {
-        let n = self.wins.len();
-        self.wins.retain(|w| w.item != item);
-        n != self.wins.len()
+        let Some(i) = self.wins.iter().position(|w| w.item == item) else { return false };
+        let w = self.wins.remove(i);
+        self.spots.insert(w.spot, w.at);
+        true
     }
 
     /// Close them all; returns the items whose windows were open.
     pub fn close_all(&mut self) -> Vec<ObjId> {
-        self.wins.drain(..).map(|w| w.item).collect()
+        let wins = std::mem::take(&mut self.wins);
+        self.spots.extend(wins.iter().map(|w| (w.spot, w.at)));
+        wins.into_iter().map(|w| w.item).collect()
+    }
+
+    /// A new map (or game): its things are numbered afresh, so only the Avatar's keep a place.
+    pub fn new_map(&mut self) {
+        self.close_all();
+        self.spots.retain(|s, _| matches!(s, Spot::Carried(_)));
     }
 
     /// The items whose windows are open.
@@ -380,7 +415,7 @@ mod tests {
                 Some((w, chest, trap))
             })
             .expect("a trapped chest");
-        let win = Win { item: chest, gump: 0, at: (0, 0) };
+        let win = Win { item: chest, gump: 0, at: (0, 0), spot: Spot::Map(chest) };
         assert!(!win.contents(&gd, &world, false).contains(&trap));
         assert!(win.contents(&gd, &world, true).contains(&trap), "the editor view shows it");
     }
@@ -402,7 +437,7 @@ mod tests {
         let worn =
             u8data::map::Item { flags: flags | u8engine::world::item_flag::CONTAINED, ..world.get(shield).unwrap() };
         world.set(&gd, shield, worn);
-        let win = Win { item: u8engine::world::AVATAR, gump: PAPERDOLL, at: (0, 0) };
+        let win = Win { item: u8engine::world::AVATAR, gump: PAPERDOLL, at: (0, 0), spot: Spot::Carried(1) };
         let slots: Vec<Option<Slot>> =
             win.contents(&gd, &world, false).iter().map(|&id| Slot::of(&gd, world.get(id).unwrap().shape)).collect();
         assert!(slots.contains(&Some(Slot::Shield)) && slots.len() >= 4, "geared: {slots:?}");
@@ -427,25 +462,53 @@ mod tests {
         let small = (art.size(2).0 + 40, art.size(2).1 + 40);
         let small = (small.0 as u32, small.1 as u32);
         let mut w = Windows::default();
-        w.open(&art, pack, 2, Some(1), small);
-        w.open(&art, sack, 3, None, small); // (something else on top)
-        w.open(&art, inner, 2, Some(pack), small);
+        w.open(&art, pack, 2, Some(1), Spot::Map(pack), small);
+        w.open(&art, sack, 3, None, Spot::Map(sack), small); // (something else on top)
+        w.open(&art, inner, 2, Some(pack), Spot::Map(inner), small);
         assert_eq!(at(&w, inner), at(&w, pack));
         // Room: beside it (not by the window on top), and not over another window: the sack's
         // is on its right, so on its left.
         let mut w = Windows::default();
-        w.open(&art, pack, 2, Some(1), (640, 400));
-        w.open(&art, sack, 3, None, (640, 400));
-        w.open(&art, inner, 2, Some(pack), (640, 400));
+        w.open(&art, pack, 2, Some(1), Spot::Map(pack), (640, 400));
+        w.open(&art, sack, 3, None, Spot::Map(sack), (640, 400));
+        w.open(&art, inner, 2, Some(pack), Spot::Map(inner), (640, 400));
         let ((px, py), (ix, iy)) = (at(&w, pack), at(&w, inner));
         assert_eq!((ix, iy), (px - art.size(2).0 - 2, py));
         // The original's 320x200: the pack, the inner pack beside it, a bag in that: no room
         // beside that covers nothing, so the bag's window is on the inner pack's spot.
         let mut w = Windows::default();
-        w.open(&art, pack, 2, Some(1), (320, 200));
-        w.open(&art, inner, 2, Some(pack), (320, 200));
+        w.open(&art, pack, 2, Some(1), Spot::Map(pack), (320, 200));
+        w.open(&art, inner, 2, Some(pack), Spot::Map(inner), (320, 200));
         assert_ne!(at(&w, inner), at(&w, pack), "beside");
-        w.open(&art, sack, 3, Some(inner), (320, 200));
+        w.open(&art, sack, 3, Some(inner), Spot::Map(sack), (320, 200));
         assert_eq!(at(&w, sack), at(&w, inner));
+    }
+
+    /// Closed and opened again, a window comes back where it was left (kept in the view); a
+    /// new map forgets its things' places but not the Avatar's.
+    #[test]
+    #[ignore] // needs U8 data
+    fn a_window_reopens_where_it_was_closed() {
+        let Ok(dir) = std::env::var("U8_DATA") else { return };
+        let gd = u8data::GameData::load_fixed(std::path::Path::new(&dir)).unwrap();
+        let art = crate::art::GumpArt::load(std::path::Path::new(&dir), &gd.palette).unwrap();
+        let at = |w: &Windows, item| w.wins.iter().find(|w| w.item == item).map(|w| w.at);
+        let (pack, chest, view) = (10, 11, (640, 400));
+        let mut w = Windows::default();
+        w.open(&art, pack, 2, Some(1), Spot::Carried(529), view);
+        w.open(&art, chest, 3, None, Spot::Map(chest), view);
+        w.move_by(pack, 200, 150);
+        w.move_by(chest, -100, -100);
+        let (p, c) = (at(&w, pack).unwrap(), at(&w, chest).unwrap());
+        assert!(w.close(pack) && w.close(chest));
+        w.open(&art, chest, 3, None, Spot::Map(chest), view);
+        w.open(&art, pack, 2, Some(1), Spot::Carried(529), view);
+        assert_eq!((at(&w, pack), at(&w, chest)), (Some(p), Some(c)));
+        w.new_map();
+        w.open(&art, pack, 2, Some(1), Spot::Carried(529), (320, 200));
+        let (pw, ph) = art.size(2);
+        assert_eq!(at(&w, pack), Some((p.0.min(320 - pw), p.1.min(200 - ph))), "kept, in a smaller view");
+        w.open(&art, chest, 3, None, Spot::Map(chest), view);
+        assert_ne!(at(&w, chest), Some(c), "a new map's chest opens afresh");
     }
 }

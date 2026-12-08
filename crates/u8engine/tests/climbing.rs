@@ -209,3 +209,19 @@ fn resting_and_sliding_off() {
         }
     }
 }
+
+/// B6: hanging where DOS hangs with a floor just under him (B2, half in the tree stump), he
+/// stays hanging, and both buttons pull him up onto the top (WORLD.C: no test first).
+#[test]
+#[ignore]
+fn hanging_over_a_floor_pulls_up() {
+    let Some(mut g) = put(true, 40, (14111, 1839, 104), N) else { return };
+    let (hung, _) = fall_holding(&mut g, N);
+    assert_eq!(hung, Some((14111, 1775, 88)));
+    let hold = Input { dir: Some(N), ..Default::default() };
+    (0..30).for_each(|_| tick(&mut g, hold));
+    assert!(hanging(&g), "still hanging");
+    tick(&mut g, Input { jump: true, ..hold });
+    let top = (0..60).map(|_| (tick(&mut g, Input::default()), here(&g).2).1).max();
+    assert_eq!(top, Some(128), "up on top");
+}

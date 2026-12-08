@@ -60,6 +60,8 @@ pub mod action {
     pub const HANG: usize = 45;
     pub const CLIMB_UP: usize = 46;
     pub const JUMP: usize = 17;
+    /// The long leap walking on air (the Air Walk spell, Stratos's leap of faith).
+    pub const AIRWALK_JUMP: usize = 18;
     /// Climbing onto something 16, 24 … 72 units up (19–26).
     pub const CLIMB_16: usize = 19;
     pub const CLIMB_72: usize = 26;

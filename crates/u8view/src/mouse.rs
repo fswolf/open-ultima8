@@ -1,5 +1,5 @@
 //! The original's mouse: the pointer is an arrow out from where the Avatar stands. Its direction
-//! is where to go, where it is how: close = careful step, the view's edge = run, between = walk
+//! is where to go, where it is how: close = careful step, far out = run, between = walk
 //! (both buttons: jump). In combat stance the arrows are red: towards where the Avatar faces
 //! advances, away retreats.
 use std::path::Path;
@@ -40,9 +40,8 @@ pub fn touch_aim(dx: i32, dy: i32, (vw, vh): (u32, u32)) -> (usize, Reach) {
 /// getFrame, calcErection): from a fixed point, the view's middle 14 down ((160, 114) at
 /// 320×200: a point on the screen, not his feet, which are 8 below it, as in DOS); the way by
 /// the slope dy·8/dx in whole numbers: up or down from 12 either way, left or right within 2,
-/// slanted between; careful steps within 30 across and 25 up or down of the point, a run in
-/// the view's edge band (10 of 320 at each side, 10 of 200 at top and bottom; the same share
-/// of a bigger view), a walk between. Returns (screen sector 0–7, clockwise from up, reach).
+/// slanted between; careful steps within 30 across and 25 up or down of the point, a walk
+/// between, a run out past [`RUN_AT`]. Returns (screen sector 0–7, clockwise from up, reach).
 pub fn aim((x, y): (i32, i32), (w, h): (i32, i32)) -> (usize, Reach) {
     let (dx, dy) = (x - w / 2, y - (h / 2 + 14));
     let sector = match if dx == 0 { 12 } else { dy * 8 / dx } {
@@ -51,8 +50,11 @@ pub fn aim((x, y): (i32, i32), (w, h): (i32, i32)) -> (usize, Reach) {
         s if s > 2 => 3 + 4 * (dy <= 0) as usize,
         _ => 2 + 4 * (dx < 0) as usize,
     };
-    let (bx, by) = (w / 32, h / 20);
-    let reach = if !(bx..=w - bx).contains(&x) || !(by..=h - by).contains(&y) {
+    // How far out a run starts each way (across, up, down): DOS's, or less in a small view.
+    // (Never inside the careful box, however small the view.)
+    let edge = |d: i32, to_edge: i32| d.min(to_edge * RUN_SHARE.0 / RUN_SHARE.1).max(31);
+    let (rx, up, down) = (edge(RUN_AT.0, w / 2), edge(RUN_AT.1, h / 2 + 14), edge(RUN_AT.2, h / 2 - 14));
+    let reach = if dx.abs() >= rx || dy <= -up || dy >= down {
         Reach::Long
     } else if dx.abs() <= 30 && dy.abs() <= 25 {
         Reach::Short
@@ -61,6 +63,14 @@ pub fn aim((x, y): (i32, i32), (w, h): (i32, i32)) -> (usize, Reach) {
     };
     (sector, reach)
 }
+
+/// Where a run starts (across, up, down from the pointer's point), as DOS's 320×200 has it: in
+/// the band 10 in from each edge (x below 10 or past 310, y below 10 or past 190). The same
+/// distance on the map in a bigger view, so the pointer needn't go to the window's edge.
+pub const RUN_AT: (i32, i32, i32) = (151, 105, 77);
+/// In a view too small for that, a run starts this share of the way to its edge (ours: DOS's
+/// band, at the window's very edge, is easily missed in a window).
+const RUN_SHARE: (i32, i32) = (3, 4);
 
 /// U8 facing (0 = NE … 7 = N) for a screen sector.
 pub fn facing(sector: usize) -> usize {
@@ -164,14 +174,27 @@ mod tests {
             assert_eq!(at(p.0, p.1), (f, Reach::Long), "{p:?}");
         }
         assert_eq!(at(184, 98), (0, Reach::Short));
-        // The edges: the careful box 30 either side and 25 up and down, the run band inside 10.
+        // The edges: the careful box 30 either side and 25 up and down; a run from 3/4 of the
+        // way out at this size (DOS: the band 10 in from the edges).
         assert_eq!((at(190, 139).1, at(191, 114).1, at(160, 140).1), (Reach::Short, Reach::Medium, Reach::Medium));
         assert_eq!(
-            (at(10, 100).1, at(9, 100).1, at(310, 190).1, at(160, 191).1),
+            (at(41, 100).1, at(40, 100).1, at(279, 100).1, at(280, 100).1),
             (Reach::Medium, Reach::Long, Reach::Medium, Reach::Long)
         );
-        // A bigger view: the same box, the band its share (1/32 across, 1/20 down).
-        assert_eq!((aim((640, 360), (1280, 720)).1, aim((1241, 360), (1280, 720)).1), (Reach::Short, Reach::Long));
+        assert_eq!(
+            (at(160, 30).1, at(160, 29).1, at(160, 177).1, at(160, 178).1),
+            (Reach::Medium, Reach::Long, Reach::Medium, Reach::Long)
+        );
+        // A bigger view: a run as far out on the map as DOS's, not at the window's edge.
+        let big = |x, y| aim((x, y), (1280, 720)).1;
+        assert_eq!(
+            (big(640, 360), big(640 + 150, 374), big(640 + 151, 374)),
+            (Reach::Short, Reach::Medium, Reach::Long)
+        );
+        assert_eq!(
+            (big(640, 374 - 104), big(640, 374 - 105), big(640, 374 + 77)),
+            (Reach::Medium, Reach::Long, Reach::Long)
+        );
         // Screen right walks like the right arrow key (facing 1), up like the up key (7).
         assert_eq!((facing(2), facing(0)), (1, 7));
         assert_eq!(arrow(2, Reach::Long), 18);

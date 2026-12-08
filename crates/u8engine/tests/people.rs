@@ -1017,3 +1017,59 @@ fn the_gamedat_game_keeps_its_people_till_the_hour() {
     }
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A script's walk goes as the original's pathfinder (PATHFIND.C): a step at a time round the
+/// rail, ending on bumping into a solid target or within 64 of a marker, facing it. The
+/// Ceremony of Eternity (VIVIDOS): handed the dagger, the Avatar goes round to Vividos and
+/// stands beside him, facing north-east as the script turns him; told to stand beside the
+/// altar, he stops at its corner on the first step within 64 of the marker and kneels there
+/// facing west. Both places as DOS shows them.
+#[test]
+#[ignore]
+fn the_avatar_walks_to_the_altar_as_in_dos() {
+    use u8engine::usecode::UiEvent;
+    let Some(mut g) = saved(2) else { return };
+    g.put_avatar(6, (7967, 25023, 8));
+    g.update(1.0 / 30.0, &Input::default());
+    // As the cemetery's egg leaves it once the dagger is found: Vividos by the altar, Lothian
+    // on it, the dagger had (vividosMet, toldDagger, haveDagger, ceremonySoon).
+    let vividos = 21;
+    g.world.move_to_map(&g.data, vividos, (7839, 24831, 8));
+    g.world.add(&g.data, u8data::map::Item { shape: 572, x: 7925, y: 24863, z: 8, ..Default::default() }, true);
+    for b in [0xc1, 0xd6, 0xc5, 0xb6] {
+        g.vm().unwrap().set_global_bits(b, 1, 1);
+    }
+    g.trigger(vividos, u8engine::usecode::event::USE);
+    let (mut beside, mut knelt) = (None, None);
+    for _ in 0..600 {
+        g.update(1.0 / 30.0, &Input::default());
+        for e in g.take_events() {
+            match e {
+                UiEvent::Bark { pid, text, .. } => {
+                    if text.starts_with("Thank you, my friend") {
+                        let bounds = |id| g.world.entry(g.world.index(id).unwrap()).bounds();
+                        beside = Some((bounds(AVATAR), bounds(vividos), g.world.facing(&g.data, AVATAR)));
+                    }
+                    g.vm().unwrap().finish(pid, 0);
+                }
+                UiEvent::Ask { pid, options, .. } => {
+                    let i = options.iter().position(|o| o.starts_with("I have the dagger")).expect("the dagger");
+                    g.vm().unwrap().answer(pid, &options, i);
+                }
+                _ => {}
+            }
+        }
+        if knelt.is_none() && g.world.last_anim(AVATAR) == 35 {
+            knelt = g.world.get(AVATAR).map(|a| (a.x, a.y, g.world.facing(&g.data, AVATAR)));
+        }
+    }
+    let (a, v, face) = beside.expect("thanked");
+    let gap = (v.x0 - a.x1).max(a.x0 - v.x1).max(v.y0 - a.y1).max(a.y0 - v.y1);
+    assert!(gap <= 32 && a.x1 <= v.x1, "beside him (within a frame's move), on his west: {a:?} {v:?}");
+    assert_eq!(face, Some(1), "facing north-east");
+    let (x, y, face) = knelt.expect("knelt");
+    // (Path marker frame 20 is at (8063, 24863). DOS's screenshot has him kneeling here, to a
+    // pixel or two.)
+    assert!((x - 8059).abs() <= 16 && (y - 24907).abs() <= 16, "at the altar's corner: {:?}", (x, y));
+    assert_eq!(face, Some(6), "facing west");
+}

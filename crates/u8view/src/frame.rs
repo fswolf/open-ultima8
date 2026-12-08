@@ -207,7 +207,8 @@ impl App {
                 let view = self.view_size();
                 if let Some(art) = &self.art {
                     let parent = self.game.world.container(*item);
-                    self.windows.open(art, *item, *gump as u32, parent, view);
+                    let spot = gumps::Spot::of(&self.game.world, *item);
+                    self.windows.open(art, *item, *gump as u32, parent, spot, view);
                 }
                 self.dirty = true;
             }

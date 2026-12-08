@@ -235,6 +235,31 @@ impl World {
         Some(at)
     }
 
+    /// Would `id`'s next step (`action` facing `dir`, as [`walk_fits`](Self::walk_fits)) run
+    /// into `target` (ANIMPRIM.C's test step for a pathfinder, reachedTarget): a frame's move
+    /// taking it into the target's box, on the way or where the step stops.
+    pub fn walk_meets(&self, gd: &GameData, id: ObjId, action: usize, dir: usize, target: ObjId) -> bool {
+        let (Some(it), Some(i), Some(t)) = (self.get(id), self.index(id), self.index(target)) else { return false };
+        let Some(frames) = gd.anims.get(it.shape, action).and_then(|a| Some((a.flags, a.frames.get(dir)?))) else {
+            return false;
+        };
+        let (own, goal) = (self.entries[i].bounds(), self.entries[t].bounds());
+        let mut at = (it.x, it.y, it.z);
+        for k in self.frames_to_play(id, action, frames.0, frames.1.len()) {
+            let f = &frames.1[k];
+            let fwd = 4 * f.ddir as i32;
+            let (dx, dy) = (crate::geom::DIRS[dir].0 * fwd, crate::geom::DIRS[dir].1 * fwd);
+            if own.shifted(at.0 - it.x + dx, at.1 - it.y + dy, at.2 - it.z).overlaps(&goal) {
+                return true;
+            }
+            match self.frame_step(id, at, f, dir, true) {
+                Some(p) => at = p,
+                None => return false,
+            }
+        }
+        false
+    }
+
     /// Which foot `id` leads with next: true for a two-step action's first half.
     pub fn first_step(&self, id: ObjId) -> bool {
         self.first_step.contains(&id)

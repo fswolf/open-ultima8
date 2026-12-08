@@ -68,8 +68,9 @@ pub fn worn(gd: &GameData, world: &World, who: ObjId, slot: Slot) -> Option<ObjI
 const KEYRING: u32 = 79;
 
 /// Weight of an item and everything in it, in tenths (the paperdoll shows a tenth of the total,
-/// rounded up: castle game 34.4 → WGHT 35, new game 1): TYPEFLAG byte 6 × 10; coins and other quantities weigh that per hundred
-/// (rounded up), reagents per ten. Checked against the original's WGHT.
+/// rounded up: castle game 34.4 → WGHT 35, new game 1): TYPEFLAG byte 6 × 10; coins and other
+/// quantities weigh that per hundred (rounded up), reagents per ten. Checked against the original's
+/// WGHT.
 pub fn weight(gd: &GameData, world: &World, id: ObjId) -> u32 {
     let Some(it) = world.get(id) else { return 0 };
     let info = gd.typeflags.get(it.shape);
@@ -150,17 +151,20 @@ pub fn can_add(
 }
 
 /// Is there room in container `into` for `id` by volume (CONTAIN.C can_hold): anything already
-/// in it, at any depth, always is (so a thing goes up from a bag inside into the one outside);
-/// else its room less what's in it must be at least what `id` takes ([`room_taken`]), so a bag
-/// over full takes nothing (the castle save's backpack, 188 of 175 with a bag inside, until
-/// that bag comes out). A soft bag (no room of its own in TYPEFLAG, the cloth bag) inside
-/// something needs room in that too, and so on up to a person.
+/// in it, at any depth, always is (a script's move); else its room less what's in it must be at
+/// least what `id` takes ([`room_taken`]), so a bag over full takes nothing (the castle save's
+/// backpack, 188 of 175 with a pack inside, until that pack comes out). A soft bag (no room of
+/// its own in TYPEFLAG, the cloth bag) inside something needs room in that too, and so on up to
+/// a person. People hold things by their slots, not volume.
+///
 /// `drag`: the player's drag into a window, which DOS asks about the see-through copy (EDITEM.C,
 /// WORLD.C preDragItem: invisible, so no size of its own, but what's in it): only what `id`
-/// holds counts; a pile, though, by its size (DOS's slider takes no more than fits). People
-/// hold things by their slots, not volume.
+/// holds counts; a pile, though, by its size (DOS's slider takes no more than fits). The copy is
+/// held by the pointer, not inside anything: only a move within its own window always goes, and
+/// from a pack inside up into an over full one it doesn't (DOS, castle save).
 pub fn has_room(gd: &GameData, world: &World, id: ObjId, into: ObjId, drag: bool) -> Result<(), &'static str> {
-    if into < 256 || world.is_inside(id, into) {
+    let inside = if drag { world.container(id) == Some(into) } else { world.is_inside(id, into) };
+    if into < 256 || inside {
         return Ok(());
     }
     let (Some(it), Some(c)) = (world.get(id), world.get(into)) else { return Err("It's gone.") };

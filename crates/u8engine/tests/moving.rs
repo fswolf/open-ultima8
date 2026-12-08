@@ -332,3 +332,32 @@ fn the_leading_foot_is_saved() {
         assert_eq!(u8engine::avatar::Avatar::new(&g.data, &g.world).unwrap().first_step(), first, "and read back");
     }
 }
+
+/// Walking on air (ANIM.C jumpAvatar, NPC.C doAnim): a jump forward is the long leap (action
+/// 18), nothing climbed. From the west end of Windy Point (Argentrock) it carries him to the
+/// first floating rock, as in DOS; without it the jump falls short. The leap of faith is the
+/// same leap: the point's egg (LEAPFAIT) lets him walk on air once Stellos has allowed it.
+#[test]
+#[ignore]
+fn walking_on_air_leaps_to_the_floating_rocks() {
+    let leap = |airwalk: bool| {
+        let mut g = saved(2)?;
+        g.put_avatar(37, (13023, 18943, 112));
+        g.update(1.0 / 30.0, &Input::default());
+        g.stats.get_mut(AVATAR)?.airwalk = airwalk;
+        g.avatar.as_mut()?.dir = 6;
+        g.update(1.0 / 30.0, &Input { jump: true, dir: Some(6), ..Default::default() });
+        (0..150).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
+        g.world.get(AVATAR).map(|a| (a.x, a.y, a.z))
+    };
+    let Some(on_rock) = leap(true) else { return };
+    assert!(on_rock.0 < 12200 && on_rock.2 == 112, "on the rock: {on_rock:?}");
+    let short = leap(false).unwrap();
+    assert!(short.0 > 12600 || short.2 < 112, "short: {short:?}");
+    // The point's egg: allowed (permissionToAirWalk), not yet met Stratos.
+    let mut g = saved(2).unwrap();
+    g.vm().unwrap().set_global_bits(0x85, 1, 1);
+    g.put_avatar(37, (13054, 18866, 112));
+    (0..10).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
+    assert!(g.stats.get(AVATAR).unwrap().airwalk, "walking on air");
+}

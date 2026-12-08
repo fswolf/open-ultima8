@@ -86,8 +86,8 @@ pub enum Request {
     /// Someone not on this map teleported onto it (Beren called to a theft): brought over from
     /// where they are, then `pid` finished.
     Fetch { id: ObjId, at: (i32, i32, i32), pid: Pid },
-    /// Walk `actor` until within `range` of `to`.
-    Walk { pid: Pid, actor: ObjId, to: (i32, i32, i32), range: i32 },
+    /// Walk `actor` to `target` (an item), else the point `to`, as the original's pathfinder.
+    Walk { pid: Pid, actor: ObjId, to: (i32, i32, i32), target: Option<ObjId> },
     /// Point the camera: follow an item, or (None) hold still.
     CameraFollow(Option<ObjId>),
     /// Glide the camera to a point; `pid` finishes on arrival.

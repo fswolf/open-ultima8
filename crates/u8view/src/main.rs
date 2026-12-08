@@ -413,7 +413,7 @@ impl App {
         if let Some(ui) = &mut self.ui {
             ui.clear();
         }
-        self.windows.close_all(); // item ids are per map
+        self.windows.new_map(); // item ids are per map
         (self.item_drag, self.press_item, self.win_drag, self.pending_look) = (None, None, None, None);
         (self.drag_ghost, self.drag_cursor) = (None, None);
         self.painter.sync(&self.game.data, &mut self.game.world, [0; 4]);

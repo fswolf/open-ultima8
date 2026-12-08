@@ -81,10 +81,10 @@ impl Game {
         let mut done = vec![];
         for r in asked {
             match r {
-                Request::Walk { pid, actor, to, range } => {
+                Request::Walk { pid, actor, to, target } => {
                     self.stop_loitering(actor);
                     self.walks.retain(|w| w.actor != actor); // new orders replace old ones
-                    self.walks.push(Walk::new(pid, actor, to, range));
+                    self.walks.push(Walk::to(&self.data, &self.world, pid, actor, to, target));
                 }
                 Request::Loiter(id) => self.start_loitering(id),
                 Request::CameraFollow(id) => done.extend(self.camera.set_center_on(&self.world, id)),

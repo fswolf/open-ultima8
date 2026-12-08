@@ -755,7 +755,7 @@ fn thing(g: &mut Game, shape: u32, dx: i32) -> u16 {
 }
 
 /// What fits where, as DOS has it (claude/containers.md, CONTAIN.C can_hold, WORLD.C
-/// postDragItem): a pack holding a backpack is full, but what's inside it goes up into it; no
+/// postDragItem): a pack holding a backpack is full, even for what's in the inner pack; no
 /// room of their own for barrels and chests; a barrel weighs 2550 tenths; a cloth bag needs
 /// room in what it's in too; let go on the Avatar, the full size counts.
 #[test]
@@ -771,7 +771,10 @@ fn what_fits_where_as_in_dos() {
     assert_eq!(g.move_item(chest, into(pack)), full, "T2");
     assert_eq!(g.move_item(cloth, into(second)), Ok(()), "T3");
     let bottle = *g.world.contents(second).iter().find(|&&t| g.world.get(t).unwrap().shape == 579).unwrap();
-    assert_eq!(g.move_item(bottle, into(pack)), Ok(()), "T4: up from the inner pack");
+    assert_eq!(g.move_item(bottle, into(pack)), full, "T4: not up from the inner pack (DOS, castle save)");
+    let candle = *g.world.contents(pack).iter().find(|&&t| g.world.get(t).unwrap().shape == 605).unwrap();
+    assert_eq!(g.move_item(candle, Place::Into { container: pack, at: (60, 40) }), Ok(()), "T4: within its window");
+    assert_eq!(u8engine::equip::can_add(&g.data, &g.world, bottle, pack, true, 99), Ok(()), "T4: a script's move");
     // State 2: the second pack on the floor.
     let Some((mut g, pack, _)) = docks(true) else { return };
     let (barrel, tall, cloth) = (thing(&mut g, 115, 64), thing(&mut g, 453, -64), thing(&mut g, 536, 64));

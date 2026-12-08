@@ -323,13 +323,13 @@ impl App {
         [x, y, w as i32, h as i32]
     }
 
-    /// Mouse position on the overlay (game pixels at the interface's scale).
     /// [`mouse_game`](Self::mouse_game) to a fraction of a game pixel.
     pub(crate) fn mouse_game_f(&self) -> (f64, f64) {
         let s = self.view.scale as f64;
         (self.mouse.0 / s, self.mouse.1 / s)
     }
 
+    /// Mouse position on the overlay (game pixels at the interface's scale).
     pub(crate) fn mouse_game(&self) -> (i32, i32) {
         let s = self.view.scale as f64;
         ((self.mouse.0 / s) as i32, (self.mouse.1 / s) as i32)

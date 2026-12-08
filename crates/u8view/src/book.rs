@@ -89,8 +89,8 @@ impl App {
         s
     }
 
-    /// The game knows whether cheats and restored content are on, and how the Avatar climbs (a
-    /// loaded game is told again).
+    /// The game knows whether cheats and restored content are on, how the Avatar climbs and how
+    /// bags hold (a loaded game is told again).
     pub(super) fn apply_game_options(&mut self) {
         if let Some(s) = &mut self.game.scripts {
             s.vm.cheats = self.cheats;

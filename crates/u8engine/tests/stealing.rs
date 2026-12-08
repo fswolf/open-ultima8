@@ -2,7 +2,7 @@
 //! player lets go of it, everyone about is told (event 19), and their scripts decide.
 mod common;
 use common::*;
-use u8engine::Place;
+use u8engine::{DropKind, Place};
 
 /// Slot 1 at 10:00 on `map`, the Avatar at `at`.
 fn at(map: u16, at: (i32, i32, i32)) -> Option<Game> {
@@ -54,8 +54,13 @@ fn berens_fourth_warning_is_assault() {
     let Some(mut g) = at(41, (19199, 6351, 48)) else { return };
     let thing = 31934;
     let mut said = vec![];
-    for (k, to) in [(19119, 6447, 64), (19071, 6399, 64), (19119, 6447, 64), (19071, 6399, 64)].into_iter().enumerate()
-    {
+    // (Back and forth on his table, or by the Avatar on the floor, wherever Beren, come up to
+    // the Avatar, doesn't stand.)
+    let spots = [(19119, 6447, 64), (19071, 6399, 64), (19263, 6351, 48), (19263, 6287, 48), (19199, 6287, 48)];
+    for k in 0..4 {
+        let here = g.world.get(thing).map(|i| (i.x, i.y, i.z));
+        let to = spots.into_iter().find(|&s| Some(s) != here && g.drop_kind(thing, Place::Map(s)) == DropKind::Put);
+        let to = to.unwrap_or_else(|| panic!("move {k}: nowhere to put it"));
         g.move_item(thing, Place::Map(to)).unwrap_or_else(|e| panic!("move {k}: {e}"));
         said.extend(play(&mut g, 10));
     }

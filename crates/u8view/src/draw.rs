@@ -47,10 +47,6 @@ fn speech_anchor(world: &u8engine::world::World, id: ObjId) -> Option<((i32, i32
     Some(((sx, sy - 16), u8render::project(e.it.x, e.it.y, e.it.z).1, wide))
 }
 
-/// Where the world's frame goes under the screen (in its own pixels, at `fs` a game pixel and
-/// `k` of them a screen pixel) for a view `o` game pixels into it: to the whole screen pixel,
-/// since a view a fraction of one off blurs the frame's pixels between two, and as it moves
-/// they pulse soft and sharp.
 /// Where a carried thing's outline origin `at` (game pixels, to a fraction) falls on a canvas of
 /// `ss` pixels a game pixel whose top-left is game pixel `o`: to the canvas's own pixel.
 pub(crate) fn ghost_px((x, y): (f64, f64), o: (i32, i32), ss: u32) -> (i32, i32) {
@@ -58,6 +54,10 @@ pub(crate) fn ghost_px((x, y): (f64, f64), o: (i32, i32), ss: u32) -> (i32, i32)
     (((x - o.0 as f64) * s).round() as i32, ((y - o.1 as f64) * s).round() as i32)
 }
 
+/// Where the world's frame goes under the screen (in its own pixels, at `fs` a game pixel and
+/// `k` of them a screen pixel) for a view `o` game pixels into it: to the whole screen pixel,
+/// since a view a fraction of one off blurs the frame's pixels between two, and as it moves
+/// they pulse soft and sharp.
 fn snap(o: f32, fs: f32, k: f32) -> f32 {
     (o * fs / k).round() * k
 }
@@ -89,7 +89,7 @@ impl App {
         }
         self.update();
         if self.item_drag.is_some() {
-            self.update_drag(); // (the Avatar moving brings things into reach or out of it)
+            self.update_drag(); // (once a frame: the pointer moved, or the Avatar brought things into reach)
         }
         if self.dirty {
             let t0 = Instant::now();

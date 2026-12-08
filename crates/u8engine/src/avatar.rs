@@ -138,8 +138,9 @@ pub struct Avatar {
     effort: Option<Effort>,
     /// Holding a block (the weapon up till the button's let go).
     blocking: bool,
-    /// Hanging from a ledge by the hands.
+    /// Hanging from a ledge by the hands, and where.
     hanging: bool,
+    hung_at: (i32, i32, i32),
     /// Teetering at an edge: the next careful step that way goes over.
     balancing: bool,
     /// Knocked flat by a fall, till he's up.
@@ -166,6 +167,8 @@ pub struct Avatar {
     spare: Option<f32>,
     /// Strength, which limits how far a jump at the pointer goes (the game keeps it current).
     pub strength: i32,
+    /// Walking on air (the game keeps it current): a jump forward is the long leap.
+    pub airwalk: bool,
 }
 
 /// (frame, mirrored?) of an actor animation step.
@@ -229,6 +232,7 @@ impl Avatar {
             effort: None,
             blocking: false,
             hanging: false,
+            hung_at: (0, 0, 0),
             balancing: false,
             down: false,
             over: false,
@@ -241,6 +245,7 @@ impl Avatar {
             sounds: vec![],
             spare: None,
             strength: 0,
+            airwalk: false,
         })
     }
 
@@ -611,14 +616,20 @@ impl Avatar {
         }
     }
 
-    /// Both buttons, standing (ANIM.C's jumpAvatar): facing elsewhere, turn; else onto what's in
-    /// front if it's in reach (climbing Classic, only a top of land under two opposite corners:
-    /// a height that fits but isn't is passed over), else straight up (the pointer close), else a jump forward: to the
-    /// pointer if that's on something to land on and he's strong enough to get there; else just
-    /// a shrug (no pointer: as far as the jump goes).
+    /// Both buttons, standing (ANIM.C's jumpAvatar): facing elsewhere, turn; walking on air, a jump
+    /// forward (not straight up) is the long leap, nothing climbed; else onto what's in front if
+    /// it's in reach (climbing Classic, only a top of land under two opposite corners: a height
+    /// that fits but isn't is passed over), else straight up (the pointer close), else a jump
+    /// forward: to the pointer if that's on something to land on and he's strong enough to get
+    /// there; else just a shrug (no pointer: as far as the jump goes).
     fn jump(&mut self, gd: &GameData, world: &World, dir: usize, how: u8, aim: Option<Aim>) {
         if self.dir != dir {
             self.turn_to(dir, true);
+            return;
+        }
+        if self.airwalk && how != 1 {
+            self.queue(action::AIRWALK_JUMP, None);
+            self.queue(action::STAND, None);
             return;
         }
         let climb = (action::CLIMB_16..=action::CLIMB_72).find(|&a| match world.classic {

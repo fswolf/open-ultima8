@@ -195,9 +195,6 @@ impl ApplicationHandler for App {
         self.poll_pad(el);
         let out = self.touch.tick(Instant::now());
         self.apply_touch(out, el);
-        if self.item_drag.is_some() {
-            self.update_drag(); // (once for all the pointer's moves since: the next frame shows it)
-        }
         // The game's arrow cursor while the player controls the Avatar, the system one otherwise.
         let combat = self.game.in_combat();
         let frame = self.pointer().map(|(sector, reach)| match combat {
@@ -228,6 +225,7 @@ impl ApplicationHandler for App {
             || self.zooming
             || self.pad.active()
             || self.touch.busy()
+            || self.item_drag.is_some() // (its outline follows the pointer: `redraw` looks once a frame)
             || self.view.zoom != self.view.zoom_to;
         let now = Instant::now();
         let wake = now >= self.next_wake;

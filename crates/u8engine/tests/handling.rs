@@ -182,8 +182,9 @@ fn jumps_dont_land_on_nothing() {
     assert!((x2, y2) != (x, y), "and it walks on");
 }
 
-/// A running jump at a wall (Mythran's house, 88 high, on the plateau): the first hop is stopped
-/// by the wall, so that's where the leap ends, on the ground; 88 is out of reach, as the original's standing climb (72) says.
+/// A running jump at a wall (Mythran's house, 88 high, on the plateau): the first hop is stopped by
+/// the wall, so that's where the leap ends, on the ground; 88 is out of reach, as the original's
+/// standing climb (72) says.
 #[test]
 #[ignore]
 fn a_running_jump_at_a_high_wall_ends_on_the_ground() {

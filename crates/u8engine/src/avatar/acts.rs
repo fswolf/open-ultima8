@@ -18,7 +18,7 @@ enum Way {
 
 /// Actions in the air (the rest keep to the ground, but for climbs, whose way was checked).
 fn airborne(action: usize) -> bool {
-    matches!(action, action::JUMP | action::RUNNING_JUMP | action::JUMP_UP)
+    matches!(action, action::JUMP | action::RUNNING_JUMP | action::JUMP_UP | action::AIRWALK_JUMP)
 }
 
 /// Not standing on anything (up off the floor, if only a little): he falls. Climbing Classic,
@@ -370,6 +370,7 @@ impl Avatar {
 
     /// Falling with the move button held (GRAVITY.C's clinging fall): a ledge just ahead, one
     /// a 40-high climb would take him onto, caught by the hands. True if he's hanging now.
+    ///
     /// Climbing Classic as the original: from 64, 32, 16 or 0 ahead at his height to 8 below,
     /// the first spot the climb plays out from onto land on one side only (a ledge's edge).
     pub fn cling(&mut self, gd: &GameData, world: &mut World) -> bool {
@@ -400,6 +401,7 @@ impl Avatar {
     pub(super) fn hang(&mut self, gd: &GameData, world: &mut World) {
         self.stop();
         self.hanging = true;
+        self.hung_at = world.get(AVATAR).map_or((0, 0, 0), |it| (it.x, it.y, it.z));
         self.last = (action::HANG, self.dir);
         self.hold_frame(gd, world);
     }
@@ -407,8 +409,9 @@ impl Avatar {
     /// Hanging: both buttons pull up onto the ledge (climbing Classic, played without a test, as
     /// WORLD.C: where it ends decides whether he stays); letting go of the move button drops.
     pub(super) fn update_hanging(&mut self, gd: &GameData, world: &mut World, input: &Input, released: bool) -> bool {
-        if world.get(AVATAR).zip(world.floor_under(AVATAR)).is_some_and(|(it, f)| f >= it.z - GRAB_SLACK) {
-            // Moved (by a script) onto something: standing again.
+        if world.get(AVATAR).is_some_and(|it| (it.x, it.y, it.z) != self.hung_at) {
+            // Moved (by a script) from where he hung: standing again. (Not for a floor near
+            // under him: in DOS he hangs with one there, B2 and B4, half in a stump.)
             self.hanging = false;
             return self.stand(gd, world);
         }
