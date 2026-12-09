@@ -86,6 +86,9 @@ fn speech_pages_and_stays_as_long_as_the_originals() {
     };
     assert!(ui.skip_barks(&mut vm) && !ui.is_empty(), "a click turns the page");
     assert!(matches!(&ui.panels[0], Panel::Bark { more, .. } if more.len() == first - 1));
+    // Esc leaves speech be (it's the menu, WORLD.C); "close all displays" puts it away.
+    assert!(!ui.close(&mut vm, false) && !ui.is_empty(), "Esc: speech stays");
+    assert!(ui.close(&mut vm, true) && ui.is_empty(), "closed");
     // In the modern style a long page stays up long enough to read.
     ui.style = Style::Modern;
     assert!(ui.bark_pages(8, long.trim(), &pal, None)[0].1 > pages[0].1);
@@ -175,7 +178,7 @@ fn books_read_like_books() {
     ui.push(read(ReadKind::Scroll, 0, &long), &d.pal, None, Some(&d.art));
     assert_eq!((reading(&ui).gump, reading(&ui).boxes.len()), (19, 1));
     shot(&mut ui, &mut d.art, "scroll");
-    ui.close(&mut vm);
+    ui.close(&mut vm, true);
 }
 
 /// Ours on the original's book: a leather cover round it, and the bottom outer corner of a
@@ -215,7 +218,7 @@ fn books_have_a_cover_and_turned_up_corners() {
     assert_eq!(reading(&ui).first, 0, "the left corner turns back");
     assert!(ui.read_key(PageKey::On, &mut vm) && ui.read_key(PageKey::Back, &mut vm));
     assert_eq!(reading(&ui).first, 0, "and Left");
-    ui.close(&mut vm);
+    ui.close(&mut vm, true);
 }
 
 /// Graves and plaques: the script's gump, `*` breaking centred lines; any key puts them away.

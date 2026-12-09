@@ -60,11 +60,11 @@ impl App {
         }
     }
 
-    /// Put away pages and speech (questions stay: the script is waiting for an answer).
-    /// True if there was anything to put away.
-    pub(super) fn close(&mut self) -> bool {
+    /// Put away pages, and speech too if `speech` (questions stay: the script is waiting for an
+    /// answer). True if there was anything to put away.
+    pub(super) fn close(&mut self, speech: bool) -> bool {
         let (Some(ui), Some(s)) = (&mut self.ui, &mut self.game.scripts) else { return false };
-        let closed = ui.close(&mut s.vm);
+        let closed = ui.close(&mut s.vm, speech);
         #[cfg(feature = "audio")]
         if let (true, Some(a)) = (closed, &mut self.audio) {
             a.stop_speech();
@@ -92,7 +92,7 @@ impl App {
         match c {
             Command::Quit => self.open_menu(menu::Page::Quit), // "Quit the game?"
             Command::Close => {
-                self.close();
+                self.close(true);
                 self.close_windows(); // the original's "close all displays"
             }
             Command::Backpack => self.open_backpack(),
@@ -108,7 +108,8 @@ impl App {
             Command::Menu if self.targeting.is_some() => self.end_targeting(0),
             Command::Menu if self.cheat.pick.is_some() => self.cancel_pick(),
             Command::Menu => {
-                let closed = self.close() | self.close_windows();
+                // (Speech stays: a click moves it on. Esc is the menu, WORLD.C.)
+                let closed = self.close(false) | self.close_windows();
                 if !closed {
                     self.open_menu(menu::Page::Main);
                 }

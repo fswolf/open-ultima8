@@ -421,11 +421,12 @@ impl ScriptUi {
         }
     }
 
-    /// Put away pages and speech; questions stay (their script waits for an answer). True if any
-    /// pages or speech were put away.
-    pub fn close(&mut self, vm: &mut Vm) -> bool {
+    /// Put away pages, and speech too if `speech`; questions stay (their script waits for an
+    /// answer). True if any pages or speech were put away.
+    pub fn close(&mut self, vm: &mut Vm, speech: bool) -> bool {
         let mut closed = false;
         self.panels.retain(|p| match p {
+            Panel::Bark { .. } if !speech => true,
             Panel::Bark { pid, .. } | Panel::Read(Readable { pid, .. }) => {
                 vm.finish(*pid, 0);
                 closed = true;

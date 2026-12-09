@@ -145,7 +145,7 @@ out, the faster you go.
 | **I / Z** | backpack / paperdoll (equipment and stats) |
 | **K** | use the keyring you carry, wherever it is in your bags |
 | **J** | the diary, to save (Esc → Read Diary loads) |
-| **Esc** | the game menu; first puts away pages and speech |
+| **Esc** | the game menu; first puts away pages and open windows (speech stays: click to move it on) |
 | **Backspace** | put away pages and speech |
 | **Space or → / ←** | a book's next pages / the ones before (or click; the left page's turned-up corner goes back) |
 | **F7 / F8** | quick save / quick load |
