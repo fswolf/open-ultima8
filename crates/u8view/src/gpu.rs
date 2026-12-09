@@ -6,6 +6,8 @@ use anyhow::{anyhow, Result};
 use std::sync::Arc;
 use winit::{event_loop::ActiveEventLoop, window::Window};
 
+mod scalefx;
+
 /// The uniform block's size (see `U` in the shader).
 const UNIFORMS: usize = 96;
 
@@ -22,6 +24,9 @@ pub enum Filter {
     Xbr = 2,
     /// Scanlines and a shadow mask, as on a CRT.
     Crt = 3,
+    /// ScaleFX (`scalefx.wgsl`): the picture made three times the size, its edges followed, then
+    /// shown sharp.
+    ScaleFx = 4,
 }
 
 /// Where a layer's texture goes on the screen.
@@ -47,6 +52,12 @@ struct Tex {
     bind: wgpu::BindGroup,
 }
 
+/// ScaleFX's passes over the world's picture, and their result bound to be shown in its place.
+struct Fx {
+    passes: scalefx::Passes,
+    out: Tex,
+}
+
 pub struct Gpu {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -59,6 +70,11 @@ pub struct Gpu {
     /// Per layer: its uniforms and texture.
     ubufs: [wgpu::Buffer; 2],
     texs: [Option<Tex>; 2],
+    /// ScaleFX's passes (made once it's first used: what they read, and the five), their targets,
+    /// and whether the world's changed since they ran.
+    fx_kit: Option<scalefx::Kit>,
+    fx: Option<Fx>,
+    fx_stale: bool,
 }
 
 impl Gpu {
@@ -172,7 +188,20 @@ impl Gpu {
             })
         };
         let ubufs = [ubuf(), ubuf()];
-        Ok(Self { surface, device, queue, config, pipeline, layout, sampler, ubufs, texs: [None, None] })
+        Ok(Self {
+            surface,
+            device,
+            queue,
+            config,
+            pipeline,
+            layout,
+            sampler,
+            ubufs,
+            texs: [None, None],
+            fx_kit: None,
+            fx: None,
+            fx_stale: true,
+        })
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -184,6 +213,47 @@ impl Gpu {
         self.surface.configure(&self.device, &self.config);
     }
 
+    /// The layers' textures' format: the surface's encoding, so palette colours pass through
+    /// unchanged.
+    fn tex_format(&self) -> wgpu::TextureFormat {
+        if self.config.format.is_srgb() || self.config.format == wgpu::TextureFormat::Rgba16Float {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        }
+    }
+
+    /// ScaleFX's passes and targets for the world's picture as it is now (made again when its
+    /// size changes).
+    fn ready_fx(&mut self) {
+        let Some(world) = &self.texs[0] else { return };
+        if self.fx.as_ref().is_some_and(|f| f.passes.size == (world.w, world.h)) {
+            return;
+        }
+        // (Three times too big for the GPU, a huge window at little zoom: plain sharp pixels.)
+        let max = self.device.limits().max_texture_dimension_2d;
+        if world.w * 3 > max || world.h * 3 > max {
+            self.fx = None;
+            return;
+        }
+        let format = self.tex_format();
+        let kit = self.fx_kit.get_or_insert_with(|| scalefx::Kit::new(&self.device, format));
+        let passes = scalefx::Passes::new(&self.device, kit, &world.tex, format);
+        let view = passes.out.create_view(&Default::default());
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: self.ubufs[0].as_entire_binding() },
+            ],
+        });
+        let out = Tex { tex: passes.out.clone(), w: world.w * 3, h: world.h * 3, bind };
+        self.fx = Some(Fx { passes, out });
+        self.fx_stale = true;
+    }
+
     /// The layer's pixels (premultiplied RGBA, `w`×`h`).
     pub fn upload(&mut self, layer: Layer, rgba: &[u8], w: u32, h: u32) {
         let max = self.device.limits().max_texture_dimension_2d;
@@ -192,6 +262,7 @@ impl Gpu {
             return;
         }
         let n = layer as usize;
+        self.fx_stale |= layer == Layer::World;
         if self.texs[n].as_ref().is_none_or(|t| (t.w, t.h) != (w, h)) {
             let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
             let tex = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -200,12 +271,7 @@ impl Gpu {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                // Match the surface's encoding so palette colours pass through unchanged.
-                format: if self.config.format.is_srgb() || self.config.format == wgpu::TextureFormat::Rgba16Float {
-                    wgpu::TextureFormat::Rgba8UnormSrgb
-                } else {
-                    wgpu::TextureFormat::Rgba8Unorm
-                },
+                format: self.tex_format(),
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
@@ -248,8 +314,23 @@ impl Gpu {
             }
             _ => return,
         };
+        let mut fx = places[0].is_some_and(|p| p.filter == Filter::ScaleFx);
+        if fx {
+            self.ready_fx();
+            fx = self.fx.is_some();
+        } else if places[0].is_some() {
+            self.fx = None; // (its targets let go: another look chosen)
+        }
         for (n, p) in places.iter().enumerate() {
             let (Some(t), Some(p)) = (&self.texs[n], p) else { continue };
+            // (ScaleFX's picture is three times the size, shown sharp.)
+            let (t, p) = match (&self.fx, fx && n == 0) {
+                (Some(f), true) => {
+                    (&f.out, Place { k: p.k * 3.0, off: (p.off.0 * 3.0, p.off.1 * 3.0), filter: Filter::Sharp })
+                }
+                _ if p.filter == Filter::ScaleFx => (t, Place { filter: Filter::Sharp, ..*p }),
+                _ => (t, *p),
+            };
             let head =
                 [p.k, p.filter as u8 as f32, gamma, linearize as u8 as f32, p.off.0, p.off.1, t.w as f32, t.h as f32];
             let mut u = [0u8; UNIFORMS];
@@ -261,6 +342,11 @@ impl Gpu {
         }
         let view = frame.texture.create_view(&Default::default());
         let mut enc = self.device.create_command_encoder(&Default::default());
+        if let (Some(f), Some(kit)) =
+            (self.fx.as_ref().filter(|_| fx && std::mem::take(&mut self.fx_stale)), &self.fx_kit)
+        {
+            f.passes.run(kit, &mut enc);
+        }
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -279,8 +365,14 @@ impl Gpu {
                 multiview_mask: None,
             });
             rp.set_pipeline(&self.pipeline);
-            for (t, _) in self.texs.iter().zip(places).filter_map(|(t, p)| t.as_ref().zip(p)) {
-                rp.set_bind_group(0, &t.bind, &[]);
+            for (n, (t, _)) in
+                self.texs.iter().zip(places).enumerate().filter_map(|(n, (t, p))| Some((n, t.as_ref().zip(p)?)))
+            {
+                let bind = match &self.fx {
+                    Some(f) if fx && n == 0 => &f.out.bind,
+                    _ => &t.bind,
+                };
+                rp.set_bind_group(0, bind, &[]);
                 rp.draw(0..3, 0..1);
             }
         }
@@ -291,15 +383,26 @@ impl Gpu {
 
 #[cfg(test)]
 mod tests {
-    /// The shader parses and validates (wgpu would only say so when the window opens).
+    /// The shaders parse, validate and become each system's own: SPIR-V (Vulkan: Linux, Windows),
+    /// MSL (Metal: macOS) and HLSL (Direct3D 12: Windows). wgpu would only say so when the window
+    /// opens.
     #[test]
-    fn the_shader_compiles() {
-        let module = naga::front::wgsl::parse_str(super::SHADER)
-            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(super::SHADER)));
-        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
-            .validate(&module)
-            .unwrap_or_else(|e| panic!("{e:?}"));
-        // (Vulkan's form of it, as Linux drivers get it.)
-        naga::back::spv::write_vec(&module, &info, &Default::default(), None).expect("SPIR-V");
+    fn the_shaders_compile() {
+        for src in [super::SHADER, &super::scalefx::source(false), &super::scalefx::source(true)] {
+            let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));
+            let info =
+                naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+                    .validate(&module)
+                    .unwrap_or_else(|e| panic!("{e:?}"));
+            naga::back::spv::write_vec(&module, &info, &Default::default(), None).expect("SPIR-V");
+            let msl = naga::back::msl::Options::default();
+            let pipe = naga::back::msl::PipelineOptions::default();
+            naga::back::msl::write_string(&module, &info, &msl, &pipe).expect("MSL");
+            let mut hlsl = String::new();
+            let opts = naga::back::hlsl::Options::default();
+            naga::back::hlsl::Writer::new(&mut hlsl, &opts, &Default::default())
+                .write(&module, &info, None)
+                .expect("HLSL");
+        }
     }
 }

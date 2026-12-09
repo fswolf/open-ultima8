@@ -10,8 +10,8 @@ pub struct GumpArt {
     pal: Palette,
     /// (shape, frame, times bigger, outline trimmed) → sprite.
     sprites: HashMap<(u32, u32, u32, bool), Sprite>,
-    /// (canvas pixels per game pixel, xBRZ?)
-    style: (u32, bool),
+    /// (canvas pixels per game pixel, how smoothed)
+    style: (u32, upscale::Smooth),
     /// GUMPAGE.DAT: gump n's item area [x, y, w, h] at n - 1.
     areas: Vec<[i32; 4]>,
 }
@@ -30,7 +30,7 @@ impl GumpArt {
                 [v(0), v(2), v(4) - v(0), v(6) - v(2)]
             })
             .collect();
-        Some(Self { shapes, pal: pal.clone(), sprites: HashMap::new(), style: (1, false), areas })
+        Some(Self { shapes, pal: pal.clone(), sprites: HashMap::new(), style: (1, upscale::Smooth::None), areas })
     }
 
     /// Where gump `shape` shows its contents, relative to its top-left.
@@ -43,7 +43,7 @@ impl GumpArt {
     }
 
     /// Draw at this scale from now on (sprites are remade when it changes).
-    pub fn set_style(&mut self, scale: u32, smooth: bool) {
+    pub fn set_style(&mut self, scale: u32, smooth: upscale::Smooth) {
         if self.style != (scale.max(1), smooth) {
             self.style = (scale.max(1), smooth);
             self.sprites.clear();
@@ -70,7 +70,7 @@ impl GumpArt {
                     }
                 }
             }
-            let up = if smooth { upscale::xbrz } else { upscale::nearest };
+            let up = smooth.up();
             let sp = Sprite::new(
                 f.width * s,
                 f.height * s,

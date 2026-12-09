@@ -32,8 +32,8 @@ audio = ["dep:cpal"]
 gamepad = ["dep:gilrs"]
 
 [dev-dependencies]
-# (Checks the shader compiles, to SPIR-V for Vulkan too, without a GPU.)
-naga = { version = "30", features = ["wgsl-in", "spv-out"] }
+# (Checks the shaders compile, to SPIR-V for Vulkan, Metal and HLSL too, without a GPU.)
+naga = { version = "30", features = ["wgsl-in", "spv-out", "msl-out", "hlsl-out"] }
 # (Reads what the Discord test sends.)
 serde_json = "1"
 

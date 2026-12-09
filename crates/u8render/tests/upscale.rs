@@ -1,4 +1,4 @@
-use u8render::upscale::{nearest, xbrz, xbrz_par};
+use u8render::upscale::{mmpx, nearest, xbrz, xbrz_par};
 
 #[test]
 fn upscalers_output_size() {
@@ -6,6 +6,7 @@ fn upscalers_output_size() {
     for f in 1..=8 {
         assert_eq!(xbrz(&src, 5, 3, f).len(), (5 * f * 3 * f * 4) as usize, "xbrz {f}");
         assert_eq!(nearest(&src, 5, 3, f).len(), (5 * f * 3 * f * 4) as usize, "nearest {f}");
+        assert_eq!(mmpx(&src, 5, 3, f).len(), (5 * f * 3 * f * 4) as usize, "mmpx {f}");
     }
 }
 
@@ -28,6 +29,9 @@ fn bench_xbrz_frame() {
         let t = std::time::Instant::now();
         let out = xbrz_par(&src, w, h, f);
         println!("xbrz {f}x {w}x{h}: {:?} ({} bytes)", t.elapsed(), out.len());
+        let t = std::time::Instant::now();
+        let out = mmpx(&src, w, h, f);
+        println!("mmpx {f}x {w}x{h}: {:?} ({} bytes)", t.elapsed(), out.len());
     }
 }
 

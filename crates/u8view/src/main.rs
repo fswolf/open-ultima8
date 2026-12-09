@@ -62,7 +62,7 @@ use u8engine::{
     world::AVATAR,
     Game, ObjId,
 };
-use u8render::{project, text, upscale, Canvas, DrawOpts, Painter, SpriteCache};
+use u8render::{project, text, Canvas, DrawOpts, Painter, SpriteCache};
 use view::*;
 use winit::{
     application::ApplicationHandler,
@@ -72,7 +72,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-/// xBRZ makes sprites at most this many times bigger (beyond it the GPU scales on).
+/// xBRZ and MMPX make sprites at most this many times bigger (beyond it the GPU scales on).
 const MAX_XBRZ: u32 = 6;
 /// Free camera speed, game pixels per second.
 const SCROLL_SPEED: f32 = 500.0;
@@ -260,10 +260,10 @@ struct App {
     frame_ss: u32,
     /// Canvas pixels per game pixel the overlay was last drawn at.
     overlay_ss: u32,
-    /// The world's sprites are xBRZ'd (else plain pixels) at `cache.scale`.
-    world_xbrz: bool,
+    /// How the world's sprites are smoothed (xBRZ, MMPX or not) at `cache.scale`.
+    world_smooth: u8render::upscale::Smooth,
     /// The same for the overlay's sprites (things in windows, the carried thing).
-    ui_xbrz: bool,
+    ui_smooth: u8render::upscale::Smooth,
     zooming: bool,
     /// Part of a wheel notch (touchpads) not yet zoomed by; whether the overlay has anything.
     wheel: f32,
@@ -387,8 +387,8 @@ impl App {
             overlay: vec![],
             frame_ss: 1,
             overlay_ss: 1,
-            world_xbrz: false,
-            ui_xbrz: false,
+            world_smooth: Default::default(),
+            ui_smooth: Default::default(),
             zooming: false,
             wheel: 0.0,
             overlay_shown: false,

@@ -4,7 +4,7 @@
 //! advances, away retreats.
 use std::path::Path;
 use u8data::{palette::Palette, shape::Shape};
-use u8render::upscale;
+use u8render::upscale::{self, Smooth};
 use winit::{
     event_loop::ActiveEventLoop,
     window::{Cursor, CursorIcon, CustomCursor, Window},
@@ -99,7 +99,7 @@ pub struct Cursors {
     shape: Shape,
     pal: Palette,
     made: Vec<Option<CustomCursor>>,
-    style: (u32, bool),
+    style: (u32, Smooth),
     shown: Option<Option<usize>>,
 }
 
@@ -107,7 +107,7 @@ impl Cursors {
     pub fn load(data: &Path, pal: &Palette) -> Option<Self> {
         let d = std::fs::read(u8data::find_file(data, "STATIC/U8MOUSE.SHP").ok()?).ok()?;
         let shape = u8data::shape::parse_shape(&d).map_err(|e| eprintln!("no game cursors: {e}")).ok()?;
-        Some(Self { made: vec![None; shape.len()], shape, pal: pal.clone(), style: (0, false), shown: None })
+        Some(Self { made: vec![None; shape.len()], shape, pal: pal.clone(), style: (0, Smooth::None), shown: None })
     }
 
     /// Cursor `frame` as a sprite `ss` times the size, for the overlay (the pad's pointer, which
@@ -119,8 +119,8 @@ impl Cursors {
         Some(u8render::Sprite::new(f.width * ss, f.height * ss, x, y, rgba))
     }
 
-    /// Show cursor `frame` (None: the system arrow) at `scale`, smoothed with xBRZ or not.
-    pub fn show(&mut self, el: &ActiveEventLoop, win: &Window, frame: Option<usize>, scale: u32, smooth: bool) {
+    /// Show cursor `frame` (None: the system arrow) at `scale`, smoothed (xBRZ, MMPX) or not.
+    pub fn show(&mut self, el: &ActiveEventLoop, win: &Window, frame: Option<usize>, scale: u32, smooth: Smooth) {
         if self.style != (scale, smooth) {
             self.style = (scale, smooth);
             self.made.iter_mut().for_each(|c| *c = None);
@@ -134,7 +134,7 @@ impl Cursors {
             if self.made.get(i)?.is_none() {
                 let f = self.shape.get(i).filter(|f| f.width > 0 && f.height > 0)?;
                 let rgba = f.to_rgba(&self.pal, None);
-                let up = if smooth { upscale::xbrz } else { upscale::nearest };
+                let up = smooth.up();
                 let s = scale.clamp(1, 6);
                 let src = CustomCursor::from_rgba(
                     up(&rgba, f.width, f.height, s),

@@ -37,13 +37,16 @@ pub(crate) enum Mode {
     Nearest,
     Smooth,
     XbrzSprites,
-    /// xBR and the CRT look are the GPU's, per screen pixel.
+    MmpxSprites,
+    /// xBR, ScaleFX and the CRT look are the GPU's.
     Xbr,
+    ScaleFx,
     Crt,
 }
 
 impl Mode {
-    pub(crate) const ALL: [Mode; 5] = [Mode::Nearest, Mode::Smooth, Mode::XbrzSprites, Mode::Xbr, Mode::Crt];
+    pub(crate) const ALL: [Mode; 7] =
+        [Mode::Nearest, Mode::Smooth, Mode::XbrzSprites, Mode::MmpxSprites, Mode::Xbr, Mode::ScaleFx, Mode::Crt];
 
     pub(crate) fn next(self) -> Self {
         self.step(1)
@@ -59,8 +62,19 @@ impl Mode {
             Self::Nearest => "Off (sharp pixels)",
             Self::Smooth => "Smooth",
             Self::XbrzSprites => "xBRZ (sprites)",
+            Self::MmpxSprites => "MMPX (sprites)",
             Self::Xbr => "xBR (whole screen)",
+            Self::ScaleFx => "ScaleFX (whole screen)",
             Self::Crt => "CRT monitor",
+        }
+    }
+    /// How the sprites themselves are made bigger.
+    pub(crate) fn sprites(self) -> u8render::upscale::Smooth {
+        use u8render::upscale::Smooth;
+        match self {
+            Self::XbrzSprites => Smooth::Xbrz,
+            Self::MmpxSprites => Smooth::Mmpx,
+            _ => Smooth::None,
         }
     }
     /// As the settings file has it.
@@ -69,7 +83,9 @@ impl Mode {
             Self::Nearest => "nearest",
             Self::Smooth => "smooth",
             Self::XbrzSprites => "xBRZ sprites",
+            Self::MmpxSprites => "MMPX sprites",
             Self::Xbr => "xBR",
+            Self::ScaleFx => "ScaleFX",
             Self::Crt => "CRT",
         }
     }

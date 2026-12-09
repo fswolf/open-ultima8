@@ -206,7 +206,7 @@ impl ApplicationHandler for App {
         let crossed = self.cross_until.is_some_and(|t| Instant::now() < t);
         let frame = if crossed { Some(mouse::CROSS) } else { frame };
         if let (Some(c), Some(w)) = (&mut self.cursors, &self.window) {
-            c.show(el, w, frame, self.view.scale, self.view.mode == Mode::XbrzSprites);
+            c.show(el, w, frame, self.view.scale, self.view.mode.sprites());
             // The pad's pointer: drawn by us where the system's can't be put (and hidden).
             // (Under a finger, no cursor at all.)
             let drawn = (self.owner == crate::Owner::Pad).then(|| frame.unwrap_or(mouse::DOT));

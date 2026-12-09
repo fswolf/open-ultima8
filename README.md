@@ -38,7 +38,7 @@ it look and handle as if it were made this decade.
   People keep their schedules, scripts run as written and combat follows the original's rules.
 - **On every desktop.** Ultima VIII was only ever released for DOS. Open Ultima8 runs it natively
   on Linux, Windows and macOS (Apple Silicon and Intel), using the data files from your own copy.
-- **Sharp at any size.** Several upscalers (crisp pixels, xBRZ, xBR, CRT scanlines) and a
+- **Sharp at any size.** Several upscalers (crisp pixels, xBRZ, MMPX, xBR, ScaleFX, CRT scanlines) and a
   smooth zoom from 1× to 8×. Windows, speech and menus keep their own size.
 - **Smooth movement.** The Avatar glides instead of hopping a pixel at a time; mouse and keyboard
   both work.
@@ -278,7 +278,7 @@ monsters, jumping and climbing, music, sound and voices, the intro and ending fi
 |---|---|
 | Flex archives, palette, shapes, typeflags | ✅ |
 | Map loading (FIXED.DAT + GLOB.FLX), isometric depth sort | ✅ |
-| Upscaling (F2 or Settings → Graphics → Upscaler): off (crisp at any zoom) / smooth / xBRZ per sprite (seamless, made on the CPU) / xBR and CRT scanlines on the GPU (worked out per screen pixel, any zoom, no CPU cost). In nearest and xBRZ the world is drawn at the zoom, so walking glides by fractions of a game pixel when zoomed in | ✅ |
+| Upscaling (F2 or Settings → Graphics → Upscaler): off (crisp at any zoom) / smooth / xBRZ or MMPX per sprite (made on the CPU; MMPX keeps the art's own colours and lines) / xBR, ScaleFX and CRT scanlines on the GPU over the whole screen (ScaleFX: three times the size with only the picture's colours, then shown sharp at any zoom). In nearest, xBRZ and MMPX the world is drawn at the zoom, so walking glides by fractions of a game pixel when zoomed in | ✅ |
 | Zoom: mouse wheel or +/-, 1× to 8× in steps that pass every whole size (eases smoothly; about the pointer with a free camera; big screens don't zoom out past 1920×1200 of world); crisp pixels at in-between sizes (sharp bilinear on the GPU); windows, speech and menus keep their own size (Settings → Graphics → Menu and text size) | ✅ |
 | Translucent effect pixels (xform palette), editor-only markers hidden | ✅ |
 | wgpu viewer (scroll the world) | ✅ |
@@ -450,6 +450,10 @@ How the pieces fit and where to add things: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 - What's known about the game's file formats and engine comes from the **Pentagram** and
   **ScummVM** projects. Thank you!
+- **MMPX** is by Morgan McGuire and Mara Gagiu ("MMPX Style-Preserving Pixel Art
+  Magnification", 2021; MIT License, copyright 2020 Morgan McGuire & Mara Gagiu). **ScaleFX**
+  is by Sp00kyFox (MIT License, copyright 2016 Sp00kyFox). Ours are our own Rust and WGSL
+  versions of their algorithms.
 - Book text is set in **EB Garamond** by Georg Duffner, and readable speech in **Atkinson
   Hyperlegible** by the Braille Institute (both SIL Open Font License;
   [crates/u8view/assets/OFL.txt](crates/u8view/assets/OFL.txt)).

@@ -1,6 +1,7 @@
 //! Drawing a frame: the world at its zoom, then over it (at the interface's size) the windows,
 //! the carried thing, speech, pages, menus and the settings; and showing both on the GPU.
 use super::*;
+use u8render::upscale::Smooth;
 
 /// The paperdoll's stats panel as the original draws it: names right-aligned to the dotted line
 /// (x 123, a colon every 9 rows from y 19), green numbers right-aligned after it, and the stats
@@ -62,20 +63,20 @@ fn snap(o: f32, fs: f32, k: f32) -> f32 {
     (o * fs / k).round() * k
 }
 
-/// How much bigger xBRZ makes things for a zoom (none below 1.5×; the GPU does the rest).
+/// How much bigger xBRZ or MMPX makes things for a zoom (none below 1.5×; the GPU does the rest).
 fn xbrz_factor(zoom: f32) -> u32 {
     (zoom.round() as u32).clamp(1, MAX_XBRZ)
 }
 
 impl App {
     /// The world frame's pixels per game pixel. The looks drawn from the sprites themselves
-    /// (xBRZ'd, or plain pixels) are made at the zoom, rounded, so people move by less than a
+    /// (xBRZ, MMPX, or plain pixels) are made at the zoom, rounded, so people move by less than a
     /// game pixel — smooth when zoomed in; the GPU's filters work on the original pixels (1).
     /// Kept while the zoom eases (the sprites are remade once it settles).
     pub(super) fn world_ss(&self) -> u32 {
         match self.view.mode {
-            Mode::XbrzSprites | Mode::Nearest if self.zooming => self.cache.scale,
-            Mode::XbrzSprites | Mode::Nearest => xbrz_factor(self.view.zoom_to),
+            Mode::XbrzSprites | Mode::MmpxSprites | Mode::Nearest if self.zooming => self.cache.scale,
+            Mode::XbrzSprites | Mode::MmpxSprites | Mode::Nearest => xbrz_factor(self.view.zoom_to),
             _ => 1,
         }
     }
@@ -119,32 +120,26 @@ impl App {
     /// match. (Pages to read and the settings are drawn at the window's resolution, so their
     /// type is crisp.)
     pub(super) fn set_scales(&mut self) -> (u32, u32) {
-        let xbrz = self.view.mode == Mode::XbrzSprites;
+        let smooth = self.view.mode.sprites();
         let world_ss = self.world_ss();
-        let world_xbrz = xbrz && world_ss > 1;
+        let world_smooth = if world_ss > 1 { smooth } else { Smooth::None };
         let reading = self.ui.as_ref().is_some_and(|u| u.reading()) || self.panel.is_some();
         // (Speech in the readable type is set at the screen's resolution too.)
         let typed = self.ui.as_ref().is_some_and(|u| u.typed());
         // (And while something's carried: its outline glides with the pointer, finer than a
         // game pixel.)
         let carrying = self.item_drag.is_some();
-        let ui_ss = if xbrz || reading || typed || carrying { self.view.scale } else { 1 };
-        let up = |smooth: bool| -> u8render::Upscaler {
-            if smooth {
-                Box::new(upscale::xbrz)
-            } else {
-                Box::new(upscale::nearest)
-            }
-        };
-        if (self.cache.scale, self.world_xbrz) != (world_ss, world_xbrz) {
-            self.cache.set_scale(world_ss, up(world_xbrz));
-            self.world_xbrz = world_xbrz;
+        let ui_ss = if smooth != Smooth::None || reading || typed || carrying { self.view.scale } else { 1 };
+        let up = |smooth: Smooth| -> u8render::Upscaler { Box::new(smooth.up()) };
+        if (self.cache.scale, self.world_smooth) != (world_ss, world_smooth) {
+            self.cache.set_scale(world_ss, up(world_smooth));
+            self.world_smooth = world_smooth;
         }
-        // (Things in windows as smooth as the windows' art: only with xBRZ sprites.)
-        let ui_xbrz = xbrz && ui_ss > 1;
-        if (self.ui_cache.scale, self.ui_xbrz) != (ui_ss, ui_xbrz) {
-            self.ui_cache.set_scale(ui_ss, up(ui_xbrz));
-            self.ui_xbrz = ui_xbrz;
+        // (Things in windows as smooth as the windows' art: only with smoothed sprites.)
+        let ui_smooth = if ui_ss > 1 { smooth } else { Smooth::None };
+        if (self.ui_cache.scale, self.ui_smooth) != (ui_ss, ui_smooth) {
+            self.ui_cache.set_scale(ui_ss, up(ui_smooth));
+            self.ui_smooth = ui_smooth;
         }
         (world_ss, ui_ss)
     }
@@ -251,9 +246,8 @@ impl App {
 
     /// The item windows (the paperdoll's stats with it) and the health and mana gauge.
     fn draw_windows(&mut self, canvas: &mut Canvas, ui_ss: u32) {
-        let xbrz = self.view.mode == Mode::XbrzSprites;
         if let Some(art) = &mut self.art {
-            art.set_style(ui_ss, xbrz);
+            art.set_style(ui_ss, self.view.mode.sprites());
             let (game, gd, ui, stats_pressed) = (&self.game, &self.game.data, &self.ui, self.stats_pressed);
             // The paperdoll's stats panel goes with its window (under any window above it).
             // (A changeling as the Avatar opens its own paperdoll, as in the original: its numbers,
@@ -341,8 +335,9 @@ impl App {
             filter: match self.view.mode {
                 Mode::Smooth => gpu::Filter::Plain,
                 Mode::Xbr => gpu::Filter::Xbr,
+                Mode::ScaleFx => gpu::Filter::ScaleFx,
                 Mode::Crt => gpu::Filter::Crt,
-                Mode::Nearest | Mode::XbrzSprites => gpu::Filter::Sharp,
+                Mode::Nearest | Mode::XbrzSprites | Mode::MmpxSprites => gpu::Filter::Sharp,
             },
         };
         // (Windows and text stay crisp whatever the world's look.)
@@ -401,7 +396,7 @@ mod tests {
         assert!(matches!(w.hit(&gd, &art, &world, cx, cy), Some(gumps::Hit::Gauge)), "its far corner is part of it");
         let mut px = vec![0u8; (vw * vh * 4) as usize];
         let mut canvas = Canvas::new(&mut px, vw, vh);
-        art.set_style(1, false);
+        art.set_style(1, Smooth::None);
         w.draw_gauge(&mut canvas, &mut art, &gd, 1, [(15, 30), (30, 30)]);
         // Ryan: without the art's black outline — its outermost pixels aren't drawn.
         let k = gumps::GAUGE_SCALE;

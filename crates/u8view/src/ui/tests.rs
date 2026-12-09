@@ -48,7 +48,7 @@ fn speech_colour_goes_with_the_speaker() {
 /// there as `name`.ppm.
 fn shot(ui: &mut ScriptUi, art: &mut GumpArt, name: &str) {
     let mut px = vec![0u8; 960 * 600 * 4];
-    art.set_style(3, false);
+    art.set_style(3, u8render::upscale::Smooth::None);
     ui.draw_reading(&mut Canvas::new(&mut px, 960, 600), Some(art), 3, (320, 200));
     if let Ok(out) = std::env::var("U8_SHOTS") {
         let mut ppm = b"P6 960 600 255\n".to_vec();
