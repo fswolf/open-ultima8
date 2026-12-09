@@ -81,9 +81,6 @@ const IDLE_WAKE: Duration = Duration::from_millis(100);
 const SCRIPT_WAKE: Duration = Duration::from_millis(33);
 /// With a controller plugged in, look for its input this often while idle.
 const PAD_POLL: Duration = Duration::from_millis(16);
-/// Effects fade out this far (game pixels) from the centre of the view.
-#[cfg(feature = "audio")]
-const HEARING: f32 = 480.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
 /// How long the red cross shows when something's out of reach.
 const CROSS_FLASH: Duration = Duration::from_millis(500);

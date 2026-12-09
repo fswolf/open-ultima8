@@ -146,8 +146,8 @@ impl App {
         self.dirty |= self.painter.sync(&self.game.data, &mut self.game.world, view);
         #[cfg(feature = "audio")]
         if let Some(a) = &mut self.audio {
-            let (world, cam) = (&self.game.world, self.view.cam);
-            a.place(|id| sound_place(world, cam, id));
+            let (world, cam, eye) = (&self.game.world, self.view.cam, ears(&self.game));
+            a.place(|id| sound_place(world, cam, eye, id));
         }
         self.show_presence();
         let talking = self.ui.as_ref().is_some_and(|u| !u.is_empty());
@@ -225,14 +225,15 @@ impl App {
     /// Play the sound side of a script event. For a bark, the length of its recorded speech.
     #[cfg(feature = "audio")]
     pub(super) fn sound(&mut self, e: &UiEvent) -> Option<f32> {
+        let eye = ears(&self.game);
         let a = self.audio.as_mut()?;
         match e {
             UiEvent::Sfx { sfx, item, looping } => {
-                let at = (*item != 0).then(|| sound_place(&self.game.world, self.view.cam, *item)).flatten();
+                let at = (*item != 0).then(|| sound_place(&self.game.world, self.view.cam, eye, *item)).flatten();
                 a.sfx(*sfx, *item, *looping, at)
             }
             UiEvent::Step { sfx, item, run } => {
-                let at = sound_place(&self.game.world, self.view.cam, *item);
+                let at = sound_place(&self.game.world, self.view.cam, eye, *item);
                 a.step(*sfx, *item, *run, at)
             }
             UiEvent::StopSfx { sfx, item } => a.stop_sfx(*sfx, *item),
@@ -339,18 +340,48 @@ impl App {
 #[cfg(feature = "audio")]
 const SFX_MARKER: u32 = 712;
 
+/// How loud a thing's sound is `d2` (the distance squared, world units) from the camera's spot
+/// (DSFXMAN.C GetVolumeByDistance): full under 10, then a step down at 50 and every 50 to 650,
+/// at 800 and 1000, silent from 1000; each step 16 of 255.
+/// Where sounds are heard from: the camera's spot (the Avatar's, if it's on nothing here).
 #[cfg(feature = "audio")]
-fn sound_place(world: &u8engine::world::World, cam: (f32, f32), id: ObjId) -> Option<(f32, f32)> {
+fn ears(game: &Game) -> (i32, i32, i32) {
+    let a = game.world.get(AVATAR).map(|a| (a.x, a.y, a.z));
+    game.camera().or(a).unwrap_or_default()
+}
+
+#[cfg(feature = "audio")]
+fn heard(d2: i64) -> f32 {
+    let step = match d2 {
+        ..100 => 16,
+        100..2_500 => 15,
+        2_500..422_500 => 14 - ((d2 as f64).sqrt() as i64 / 50 - 1) as i32,
+        422_500..640_000 => 2,
+        640_000..1_000_000 => 1,
+        _ => 0,
+    };
+    if step == 0 {
+        0.0
+    } else {
+        (step * 16 - 1) as f32 / 255.0
+    }
+}
+
+/// A thing's sound (or what holds it): (volume, pan). Its volume by its plain distance from the
+/// camera's spot `eye` (world units), as the original's; left and right by where it is on the
+/// screen from the middle of the view `cam` (game pixels; ours). On another storey, silent but
+/// for the sound markers (ours).
+#[cfg(feature = "audio")]
+fn sound_place(world: &u8engine::world::World, cam: (f32, f32), eye: (i32, i32, i32), id: ObjId) -> Option<(f32, f32)> {
     let root = world.root(id);
     let it = world.get(root)?;
-    let (sx, sy) = project(it.x, it.y, it.z);
-    let (dx, dy) = (sx as f32 - cam.0, sy as f32 - cam.1);
-    let pan = (dx / 320.0).clamp(-1.0, 1.0);
+    let (sx, _) = project(it.x, it.y, it.z);
+    let pan = ((sx as f32 - cam.0) / 320.0).clamp(-1.0, 1.0);
     if it.shape != SFX_MARKER && !world.same_floor(AVATAR, root) {
         return Some((0.0, pan));
     }
-    let near = (1.0 - dx.hypot(dy) / HEARING).clamp(0.0, 1.0);
-    Some((near * near, pan))
+    let d = [it.x - eye.0, it.y - eye.1, it.z - eye.2].map(|d| d as i64);
+    Some((heard(d.iter().map(|d| d * d).sum()), pan))
 }
 
 #[cfg(all(test, feature = "audio"))]
@@ -358,8 +389,8 @@ mod tests {
     use super::*;
 
     /// Sounds are placed where they are: something the Avatar carries is heard from the Avatar
-    /// (not from its spot in a bag's window), at full volume at the centre of the view and
-    /// faint across a wide one; something gone isn't anywhere.
+    /// (not from its spot in a bag's window), at full volume where the camera is and faint 900
+    /// away; something gone isn't anywhere.
     #[test]
     #[ignore]
     fn sounds_come_from_where_things_are() {
@@ -368,14 +399,14 @@ mod tests {
         let world = u8engine::world::World::build(&gd, 40);
         let a = world.get(AVATAR).unwrap();
         let (sx, sy) = project(a.x, a.y, a.z);
-        let cam = (sx as f32, sy as f32);
+        let (cam, eye) = ((sx as f32, sy as f32), (a.x, a.y, a.z));
         let carried = world.contents(AVATAR).into_iter().find(|&id| !world.contents(id).is_empty()).unwrap();
         let deep = world.contents(carried)[0];
-        assert_eq!(sound_place(&world, cam, deep), Some((1.0, 0.0)), "from the Avatar");
-        let (far, _) = sound_place(&world, (cam.0 + 300.0, cam.1), AVATAR).unwrap();
-        assert!(far > 0.0 && far < 0.15, "faint across the view: {far}");
+        assert_eq!(sound_place(&world, cam, eye, deep), Some((1.0, 0.0)), "from the Avatar");
+        let (far, _) = sound_place(&world, cam, (a.x + 900, a.y, a.z), AVATAR).unwrap();
+        assert!(far > 0.0 && far < 0.15, "faint 900 away: {far}");
         let gone = (1..u16::MAX).rev().find(|&id| world.get(id).is_none()).unwrap();
-        assert_eq!(sound_place(&world, cam, gone), None);
+        assert_eq!(sound_place(&world, cam, eye, gone), None);
         // The wind under the docks is heard up on them (as the original: no floor in the way).
         let mut avatar = world.get(AVATAR).unwrap();
         let mut world = u8engine::world::World::build(&gd, 3);
@@ -388,7 +419,41 @@ mod tests {
         let a = avatar;
         assert!(!world.same_floor(AVATAR, wind), "the deck is over it");
         let (sx, sy) = project(a.x, a.y, a.z);
-        assert!(sound_place(&world, (sx as f32, sy as f32), wind).unwrap().0 > 0.5);
+        assert!(sound_place(&world, (sx as f32, sy as f32), (a.x, a.y, a.z), wind).unwrap().0 > 0.5);
+    }
+
+    /// A thing's sound by its plain distance from the camera's spot, in the original's steps
+    /// (DSFXMAN.C GetVolumeByDistance; claude/sound-distance.md): the fireplace and the clock in
+    /// the stone house on map 41 heard from the street north of it, as measured in DOS (175 of
+    /// 255 from 223 and 226 away), and farther on by the table; the same all round.
+    #[test]
+    #[ignore]
+    fn sounds_fade_by_real_distance() {
+        let Ok(dir) = std::env::var("U8_DATA") else { return };
+        let gd = u8data::GameData::load_fixed(std::path::Path::new(&dir)).unwrap();
+        let mut avatar = u8engine::world::World::build(&gd, 40).get(AVATAR).unwrap();
+        let mut world = u8engine::world::World::build(&gd, 41);
+        let at = |w: &u8engine::world::World, p: (i32, i32, i32)| {
+            w.objects().find(|&id| w.get(id).is_some_and(|it| (it.x, it.y, it.z) == p)).expect("there")
+        };
+        let (fire, clock) = (at(&world, (15711, 9823, 48)), at(&world, (15487, 9823, 56)));
+        let mut level = |world: &mut u8engine::world::World, eye: (i32, i32, i32), id| {
+            (avatar.x, avatar.y, avatar.z) = eye; // (the Avatar where the camera is, as walking there)
+            world.put_actor(&gd, avatar);
+            (sound_place(world, (0.0, 0.0), eye, id).unwrap().0 * 255.0).round() as u32
+        };
+        assert_eq!(level(&mut world, (15700, 9600, 48), fire), 175, "T1, DOS measured");
+        assert_eq!(level(&mut world, (15452, 9600, 48), clock), 175, "T2, DOS measured");
+        assert_eq!(level(&mut world, (16100, 9600, 48), fire), 111, "T3");
+        assert_eq!(level(&mut world, (15100, 9600, 48), fire), 31, "T4");
+        assert_eq!(level(&mut world, (14700, 9600, 48), fire), 0, "T5");
+        // T6: the same 300 east, west, north and south.
+        let f = world.get(fire).unwrap();
+        let round: Vec<u32> = [(300, 0), (-300, 0), (0, 300), (0, -300)]
+            .iter()
+            .map(|&(dx, dy)| level(&mut world, (f.x + dx, f.y + dy, f.z), fire))
+            .collect();
+        assert!(round.iter().all(|&v| v == round[0] && v > 0), "{round:?}");
     }
 }
 
