@@ -201,7 +201,8 @@ impl ApplicationHandler for App {
             true => mouse::combat_arrow(sector),
             false => mouse::arrow(sector, reach),
         });
-        let frame = if self.targeting.is_some() { Some(mouse::TARGET) } else { self.drag_cursor.or(frame) };
+        let picking = self.targeting.is_some() || self.cheat.pick.is_some();
+        let frame = if picking { Some(mouse::TARGET) } else { self.drag_cursor.or(frame) };
         let crossed = self.cross_until.is_some_and(|t| Instant::now() < t);
         let frame = if crossed { Some(mouse::CROSS) } else { frame };
         if let (Some(c), Some(w)) = (&mut self.cursors, &self.window) {

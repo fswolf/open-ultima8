@@ -50,7 +50,7 @@ impl Game {
 
     /// A new creature of `shape` at `at` facing `dir` (else any way), in a free NPC slot, with
     /// hit points and dexterity rolled for its kind; thrown away on leaving the fast area.
-    fn make_monster(&mut self, shape: u32, (x, y, z): (i32, i32, i32), dir: Option<usize>) -> Option<ObjId> {
+    pub(crate) fn make_monster(&mut self, shape: u32, (x, y, z): (i32, i32, i32), dir: Option<usize>) -> Option<ObjId> {
         let id = self.free_npc()?;
         for w in self.visited.values_mut() {
             Self::clear_slot(w, id);
@@ -165,7 +165,7 @@ impl Game {
         self.world.set_in_combat(id, false);
         self.fights.remove(&id);
         self.stop_loitering(id);
-        self.rising.retain(|&(r, _)| r != id);
+        self.rising.retain(|&(r, ..)| r != id);
         self.stop_walking(id);
     }
 
@@ -272,14 +272,16 @@ impl Game {
 pub const BODY_GUMP: u16 = 12;
 /// Where loot lands in a body's window: anywhere in this box (window position).
 const LOOT_AREA: (i32, i32) = (60, 40);
-/// Those who rise again do so after 5–30 seconds.
-const RISE_AFTER: (u32, u32) = (5 * 30, 30 * 30);
+/// Those who rise again do so after 2 to 25 seconds (ITEM.C receiveHit: Wait rndRange(2, 25)
+/// × 30).
+const RISE_AFTER: (u32, u32) = (2 * 30, 25 * 30);
 /// Sorcerers' foci (wand, rod, symbol, talisman: frames for charged and spent).
 const FOCUS: u32 = 397;
 
 impl Game {
-    /// A creature of a kind with loot or that rises again has died (`kind`: what killed it).
-    pub(crate) fn monster_died(&mut self, id: ObjId, kind: u16) {
+    /// A creature of a kind with loot or that rises again has died (`kind`: what killed it;
+    /// `target`: whom it was fighting, whom it goes back to if it rises).
+    pub(crate) fn monster_died(&mut self, id: ObjId, kind: u16, target: crate::world::Target) {
         let Some(m) = self.monster(id) else { return };
         if self.fast_only(id) {
             self.world.take_contents(id); // what a hatched creature picked up goes with it
@@ -289,7 +291,7 @@ impl Game {
         }
         if m.resurrects && kind & crate::combat::dmg::FIRE == 0 {
             let wait = RISE_AFTER.0 + self.world.roll(RISE_AFTER.1 - RISE_AFTER.0 + 1);
-            self.rising.push((id, wait));
+            self.rising.push((id, wait, target));
         }
     }
 
@@ -360,17 +362,18 @@ impl Game {
         thing
     }
 
-    /// One tick of the dead who rise again: up, fresh, and fighting.
+    /// One tick of the dead who rise again: up, fresh (their kind's numbers and sides again:
+    /// NPC.C insertNpcData), and fighting whom they fought (ITEM.C: the combat brain lives on).
     pub(crate) fn rise(&mut self) {
         let mut up = vec![];
-        self.rising.retain_mut(|(id, wait)| {
+        self.rising.retain_mut(|(id, wait, target)| {
             *wait = wait.saturating_sub(1);
             if *wait == 0 {
-                up.push(*id);
+                up.push((*id, *target));
             }
             *wait > 0
         });
-        for id in up {
+        for (id, target) in up {
             let dead = self.stats.get(id).is_some_and(|s| s.dead);
             let Some(it) = self.world.get(id).filter(|_| dead && !self.world.is_void(id)) else { continue };
             if it.flags & item_flag::GUMP_OPEN != 0 {
@@ -385,6 +388,10 @@ impl Game {
                 }
             }
             self.world.set_in_combat(id, true);
+            if target.fixed != 0 {
+                self.world.set_target(id, target.fixed);
+            }
+            self.world.retarget(id, target.now);
             let dir = crate::avatar::facing(&self.data, &it).unwrap_or(0);
             self.world.play(&self.data, id, action::STAND_UP, dir);
         }
@@ -395,7 +402,7 @@ impl Game {
     /// red cross).
     pub fn can_use(&self, id: ObjId) -> bool {
         let person = id < 256 || self.world.get(id).is_some_and(|it| it.npc != 0);
-        person || self.within_reach(id)
+        person || self.hackmover || self.within_reach(id)
     }
 
     /// Double-click on `id`: a dead body opens (or closes) for searching; anything else is used,

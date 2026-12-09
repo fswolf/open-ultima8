@@ -86,7 +86,7 @@ impl Game {
     pub fn drop_kind(&self, id: ObjId, to: Place) -> DropKind {
         match (self.check_move(id, to), to) {
             (Err(_), _) => DropKind::Refused,
-            (Ok(()), Place::Map(at)) if !self.reaches(at) => DropKind::Throw,
+            (Ok(()), Place::Map(at)) if !self.reaches(at) && !self.hackmover => DropKind::Throw,
             _ => DropKind::Put,
         }
     }
@@ -108,7 +108,7 @@ impl Game {
         match to {
             Place::Into { container, at } => self.world.move_inside(&self.data, id, container, at),
             Place::Avatar => self.avatar_takes(id, onto),
-            Place::Map(at) if !self.reaches(at) => {
+            Place::Map(at) if !self.reaches(at) && !self.hackmover => {
                 self.fling(id, at, lifted);
                 return Ok(());
             }
@@ -198,10 +198,12 @@ impl Game {
                 let c = w.get(container).ok_or("It's gone.")?;
                 let holds = equip::holds(&self.data, w, container);
                 let someone_else = c.npc != 0 && container != AVATAR;
-                if !holds || someone_else {
+                // (Someone the Hackmover picked up goes on the map, never in anything.)
+                let person = self.hackmover && id < 256;
+                if !holds || someone_else || person {
                     return Err("It won't go in there.");
                 }
-                if !self.within_reach(container) {
+                if !self.hackmover && !self.within_reach(container) {
                     return Err("You can't reach that.");
                 }
                 // Room by volume, as the original counts a drag, and the Avatar's load.
@@ -214,7 +216,7 @@ impl Game {
             // Within reach: room there. (WORLD.C asks canReach with the spot too, but that line
             // starts inside the Avatar, who is its target: DOS puts things past a stair step in
             // the way, so it's taken as always clear.)
-            Place::Map(at) if self.reaches(at) => {
+            Place::Map(at) if self.reaches(at) || self.hackmover => {
                 if !w.fits(&self.data, id, at) {
                     return Err("It won't fit there.");
                 }
@@ -309,7 +311,7 @@ impl Game {
         match to {
             Place::Into { container, at } => self.world.move_inside(&self.data, part, container, at),
             Place::Avatar => self.avatar_takes(part, onto),
-            Place::Map(at) if !self.reaches(at) => {
+            Place::Map(at) if !self.reaches(at) && !self.hackmover => {
                 self.fling(part, at, Lifted::default());
                 return Ok(());
             }
@@ -658,6 +660,10 @@ impl Game {
         let w = &self.world;
         let it = w.get(id).ok_or("It's gone.")?;
         let e = w.entry(w.index(id).ok_or("It's gone.")?);
+        if self.hackmover {
+            // (Anything but the Avatar, eggs and what isn't there: WORLD.C preDragItem.)
+            return if id == AVATAR || e.traits.egg || !e.present() { Err("You can't move that.") } else { Ok(()) };
+        }
         let tf = self.data.typeflags.get(it.shape);
         // (Nothing of no weight either: tables, beds, doors, thrones; ScummVM's canDrag, and DOS
         // leaves Devon's table where it is.) The dead are moved as things are, not from under the

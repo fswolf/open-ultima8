@@ -204,6 +204,36 @@ fn jump(run_up: usize, aim: Option<i32>, strength: Option<u8>) -> Option<(i32, i
     Some((to - x, z, shrug))
 }
 
+/// The point under the pointer (CAMERA.C ScreenToWorldCoords): on a box's top, that point at
+/// its height; on its front side (past its front corner at the top's height), back along the
+/// line of sight onto the side, and not on the top.
+#[test]
+#[ignore]
+fn the_pointer_is_on_a_top_or_a_side() {
+    let Some(mut g) = plateau(EAST) else { return };
+    let shape = (0..2048)
+        .find(|&s| {
+            let t = g.data.typeflags.get(s);
+            t.has(flag::SOLID) && t.has(flag::LAND) && t.dims() == (64, 64, 24)
+        })
+        .expect("a box");
+    let (x, y, _) = at(&g);
+    let b = g.world.add(&g.data, Item { shape, x: x + 200, y, z: 0, ..Item::default() }, true);
+    // (To the screen's whole pixels and back: within a few units.)
+    let screen = |(x, y, z): (i32, i32, i32)| ((x - y) / 4, (x + y) / 8 - z);
+    let near = |p: Option<((i32, i32, i32), bool)>, want: (i32, i32, i32), top: bool| {
+        p.is_some_and(|((x, y, z), t)| {
+            (x - want.0).abs() < 8 && (y - want.1).abs() < 8 && (z - want.2).abs() <= 2 && t == top
+        })
+    };
+    let mid = (x + 168, y - 32, 24); // (the top's middle)
+    let (sx, sy) = screen(mid);
+    assert!(near(g.world.point_on(b, sx, sy), mid, true), "{:?}", g.world.point_on(b, sx, sy));
+    let side = (x + 200, y, 12); // (its front corner, half way down)
+    let (sx, sy) = screen(side);
+    assert!(near(g.world.point_on(b, sx, sy), side, false), "{:?}", g.world.point_on(b, sx, sy));
+}
+
 #[test]
 #[ignore]
 fn a_running_leap_is_long_and_a_jump_goes_to_the_pointer() {
@@ -213,9 +243,10 @@ fn a_running_leap_is_long_and_a_jump_goes_to_the_pointer() {
     // Standing: 384 forward; to the pointer, on something to land on, if he's strong enough (32
     // a point of STR); else only a shrug.
     assert_eq!(jump(0, None, None), Some((384, 0, false)));
-    // (Each frame's share rounded down, as the original's: a little short.)
+    // His corner lands 32 past the point (ANIM.C jumpAvatar); each frame's share rounded down,
+    // as the original's: a little short.
     let (to, z, shrug) = jump(0, Some(200), None).unwrap();
-    assert!((192..=200).contains(&to) && z == 24 && !shrug, "box to box: {to}, {z}");
+    assert!((224..=232).contains(&to) && z == 24 && !shrug, "box to box: {to}, {z}");
     // Too weak for it: only a shrug (ANIM.C: the jump's doAnim finds him busy shrugging).
     assert_eq!(jump(0, Some(200), Some(3)), Some((0, 24, true)), "too weak for it");
 }
@@ -360,4 +391,63 @@ fn walking_on_air_leaps_to_the_floating_rocks() {
     g.put_avatar(37, (13054, 18866, 112));
     (0..10).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
     assert!(g.stats.get(AVATAR).unwrap().airwalk, "walking on air");
+}
+
+/// A script turns the Avatar, then he falls and lands: he lands facing the way it turned him
+/// (the original keeps one facing on him). Ours kept the controls' own, so landing turned him
+/// back (Stratos's knock back then threw him the wrong way, off where DOS puts him).
+#[test]
+#[ignore]
+fn a_script_s_turn_holds_when_he_lands() {
+    let Some(mut g) = game(40) else { return };
+    let a = g.world.get(AVATAR).unwrap();
+    let dir = (g.world.facing(&g.data, AVATAR).unwrap() + 4) % 8;
+    g.world.play(&g.data, AVATAR, action::STAND, dir);
+    for _ in 0..10 {
+        g.update(1.0 / 30.0, &Input::default());
+    }
+    g.world.set(&g.data, AVATAR, Item { z: a.z + 24, ..g.world.get(AVATAR).unwrap() });
+    g.fall(AVATAR);
+    for _ in 0..60 {
+        g.update(1.0 / 30.0, &Input::default());
+    }
+    assert_eq!(g.world.get(AVATAR).unwrap().z, a.z, "landed");
+    // (As his frame shows it: the way his controls hold it.)
+    assert_eq!(u8engine::avatar::facing(&g.data, &g.world.get(AVATAR).unwrap()), Some(dir));
+}
+
+/// Steps in the shallows splash at the feet, steps on stone don't (ANIMCALL.C generalAnimCall).
+#[test]
+#[ignore]
+fn a_step_in_the_shallows_splashes() {
+    let Some(mut g) = game(40) else { return };
+    let it = g.world.get(5426).unwrap();
+    assert_eq!(it.shape, 126, "the shore by the docks");
+    let top = g.data.typeflags.get(126).dims().2;
+    g.put_avatar(40, (it.x - 40, it.y - 40, it.z + top));
+    let splashing = |g: &u8engine::Game| g.world.objects().any(|i| g.world.get(i).is_some_and(|x| x.shape == 475));
+    let (mut wet, mut dry, mut seen) = (0, 0, false);
+    for _ in 0..90 {
+        g.update(1.0 / 30.0, &Input { dir: Some(2), ..Default::default() });
+        for e in g.take_events() {
+            if let u8engine::usecode::UiEvent::Step { sfx, .. } = e {
+                if sfx == 0xcd {
+                    wet += 1
+                } else {
+                    dry += 1
+                }
+            }
+        }
+        if wet == 0 {
+            assert!(!splashing(&g), "no splash before a wet step");
+        }
+        seen |= splashing(&g);
+    }
+    assert!(seen, "a wet step splashes");
+    assert!(wet >= 2 && dry >= 1, "walked off the shore onto stone: {wet} wet, {dry} dry");
+    // Off the shore the last splash runs out, and stone steps start none.
+    for _ in 0..30 {
+        g.update(1.0 / 30.0, &Input::default());
+    }
+    assert!(!splashing(&g), "a splash lasts its eight frames");
 }

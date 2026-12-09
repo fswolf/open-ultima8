@@ -117,6 +117,9 @@ pub struct Overlay {
     pub flip: bool,
 }
 
+/// The footstep in the shallows (floor shapes 126, 128), which splashes too.
+pub(crate) const WET_STEP: u16 = 0xcd;
+
 impl World {
     pub fn in_combat(&self, id: ObjId) -> bool {
         self.fighting.contains_key(&id)
@@ -184,6 +187,9 @@ impl World {
         self.acting.retain(|a| a.id != id);
         // (Its first frame too must fit, or it fails before anything shows: he only turns.)
         let to = self.frame_to(gd, id, action, dir, frames[0]);
+        if id == AVATAR {
+            self.avatar_turned = Some(dir);
+        }
         if to.is_err() && a.flags & UNSTOPPABLE == 0 {
             self.last_dir.insert(id, dir);
             self.fail(gd, id, (action, dir, frames[0]), None, 0);
@@ -363,6 +369,10 @@ impl World {
         }
         let ground = f.flags & u8data::anim::AnimFrame::ON_GROUND != 0;
         match (dx, dy, dz) {
+            // (In place on the ground he still settles, as every such frame's move does in the
+            // original (superlegal_move): sunk a little into a floor, by a script's lift, he
+            // steps up onto it; a little over one, down. Nowhere to go, he stays.)
+            (0, 0, 0) if ground => Ok(self.try_walk(id, 0, 0).filter(|&p| p != (it.x, it.y, it.z))),
             (0, 0, 0) => Ok(None),
             _ if ground => self.try_walk(id, dx, dy).or_else(|| self.try_move_air(id, dx, dy, dz)).map(Some).ok_or(()),
             _ => self.try_move_air(id, dx, dy, dz).map(Some).ok_or(()),
@@ -498,7 +508,7 @@ impl World {
             3 | 4 | 9 | 11 | 92 | 94 => 0x2b,
             161..=164 if run => 0x91,
             161..=164 => 0x99,
-            126 | 128 => 0xcd,
+            126 | 128 => WET_STEP,
             _ if run => 0x90,
             _ => 0x97,
         })

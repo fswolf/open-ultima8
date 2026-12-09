@@ -11,6 +11,7 @@ use u8data::{
 };
 
 mod actors;
+pub(crate) use actors::WET_STEP;
 mod collision;
 mod contents;
 pub use collision::{corner, exist};
@@ -268,6 +269,9 @@ pub struct World {
     last_anim: HashMap<ObjId, usize>,
     /// The way they faced for it.
     last_dir: HashMap<ObjId, usize>,
+    /// The way a script's action last turned the Avatar, till his controls take it up (the
+    /// original keeps one facing on him, whoever moves him).
+    pub(crate) avatar_turned: Option<usize>,
     /// Two-step actions: who's on their first step next (ScummVM's ACT_FIRSTSTEP).
     first_step: std::collections::HashSet<ObjId>,
     /// Usecode's ethereal stack: things pushed into the void (or made there) for scripts to pop
@@ -354,6 +358,7 @@ impl World {
             ethereal: vec![],
             last_anim: HashMap::new(),
             last_dir: HashMap::new(),
+            avatar_turned: None,
             first_step: Default::default(),
             seq_front: -1,
             seq_back: 0,

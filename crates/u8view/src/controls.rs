@@ -38,11 +38,15 @@ impl App {
         Some(mouse::aim((x, y), (w as i32, h as i32)))
     }
 
-    /// The point on the thing under the pointer (where a jump would leap to).
-    pub(super) fn aim_point(&mut self) -> Option<u8engine::avatar::Aim> {
+    /// The point on the thing under the pointer (where a jump would leap to); on its side, not
+    /// its top, or over nothing at all, it's on nothing (ANIM.C jumpAvatar: no leap, a shrug).
+    pub(super) fn aim_point(&mut self) -> u8engine::avatar::Aim {
         let ((wx, wy), opts) = (self.mouse_world(), self.view.opts);
-        let on = self.painter.pick(&self.game.data, &mut self.game.world, wx, wy, opts)?;
-        Some(u8engine::avatar::Aim { at: self.game.world.point_on(on, wx, wy)?, on })
+        let on = self.painter.target(&self.game.data, &mut self.game.world, wx, wy, opts);
+        match on.and_then(|on| Some((on, self.game.world.point_on(on, wx, wy)?))) {
+            Some((on, (at, top))) => u8engine::avatar::Aim { at, on: if top { on } else { 0 } },
+            None => u8engine::avatar::Aim { at: (2 * wx + 4 * wy, 4 * wy - 2 * wx, 0), on: 0 },
+        }
     }
 
     /// Movement: (facing, run, careful) from the pad's sticks or D-pad, else from the pointer's
@@ -53,10 +57,12 @@ impl App {
         if !tap {
             self.step_until = None;
         }
-        // (In combat a right press waits out a double click's time first: it may be a kick.)
+        // (A right press waits a moment first: the left may follow, a jump; in combat a double
+        // click's time, a kick.)
         let waiting = self.right_wait.is_some_and(|t| now < t);
         let aim = self.pointer().map(|(s, r)| (mouse::facing(s), r == mouse::Reach::Long, r == mouse::Reach::Short));
-        pad::steer(self.pad.walk(), aim, !waiting && (self.right || tap) || self.touch.walking())
+        let held = self.right && !self.right_jumped;
+        pad::steer(self.pad.walk(), aim, !waiting && (held || tap) || self.touch.walking())
     }
 
     /// Single click: look at the item under the mouse; double click: use it (doors, talking…).
@@ -76,7 +82,7 @@ impl App {
             Some(gumps::Hit::Item(id)) if !stasis => Some(id),
             Some(gumps::Hit::Window(_) | gumps::Hit::Gauge) => return,
             _ if stasis => None,
-            _ => self.painter.pick(&self.game.data, &mut self.game.world, wx, wy, opts),
+            _ => self.painter.target(&self.game.data, &mut self.game.world, wx, wy, opts),
         };
         let Some(id) = picked else {
             let skipped = ui.skip_barks(&mut scripts.vm);
@@ -135,6 +141,11 @@ impl App {
             self.left_jumped = true; // (the release isn't a click)
             return;
         }
+        if down && self.cheat.pick.is_some() {
+            self.end_pick();
+            self.left_jumped = true;
+            return;
+        }
         if down && self.window_press() {
             return;
         }
@@ -147,6 +158,11 @@ impl App {
                 let double = self.last_left.is_some_and(|t| now - t < DOUBLE_CLICK);
                 (self.attack, self.guard) = (double, !double);
                 self.last_left = (!double).then_some(now);
+                if !double && self.away().is_some() {
+                    // (Away from where he faces: a turn that way, not a block. On the press,
+                    // not a frame later, so a quick click turns him too.)
+                    (self.face, self.guard) = (self.away(), false);
+                }
                 self.left_jumped = true; // (and isn't a click)
             } else {
                 self.press = Some(self.mouse);
@@ -173,8 +189,16 @@ impl App {
         match self.windows.hit(&self.game.data, art, &self.game.world, gx, gy) {
             Some(gumps::Hit::Item(id)) => Some(id),
             Some(gumps::Hit::Window(_) | gumps::Hit::Gauge) => None,
-            None => self.painter.pick(&self.game.data, &mut self.game.world, wx, wy, opts),
+            None => self.painter.target(&self.game.data, &mut self.game.world, wx, wy, opts),
         }
+    }
+
+    /// In combat, the way the pointer is when he doesn't face it (not close by him, not the pad
+    /// aiming the way he faces, not while blocking): what a press there turns him to.
+    pub(super) fn away(&self) -> Option<usize> {
+        let d = self.pointer().filter(|p| p.1 != mouse::Reach::Short).map(|p| mouse::facing(p.0))?;
+        let a = self.game.avatar.as_ref()?;
+        (self.pad_aim != Some(pad::Aim::Facing) && a.dir != d && !a.blocking()).then_some(d)
     }
 
     /// The player picked `id` with the targeting cursor (0: declined).
@@ -192,7 +216,8 @@ impl App {
     }
 
     /// The item a left press would pick up: one in an open window, or on the map while the
-    /// player controls the Avatar.
+    /// player controls the Avatar (not someone alive but with the Hackmover; a body, yes: WORLD.C
+    /// preDragItem).
     pub(super) fn item_under_mouse(&mut self) -> Option<ObjId> {
         let (gx, gy) = self.mouse_game();
         let art = self.art.as_ref()?;
@@ -203,9 +228,11 @@ impl App {
             return None;
         }
         let ((wx, wy), opts) = (self.mouse_world(), self.view.opts);
-        let id = self.painter.pick(&self.game.data, &mut self.game.world, wx, wy, opts)?;
+        let id = self.painter.target(&self.game.data, &mut self.game.world, wx, wy, opts)?;
         let e = self.game.world.entry(self.game.world.index(id)?);
-        (!e.traits.actor).then_some(id)
+        let dead = self.game.stats.get(id).is_some_and(|s| s.dead);
+        // (The Hackmover picks up anyone: WORLD.C preDragItem.)
+        (!e.traits.actor || dead || self.game.hackmover && id != AVATAR).then_some(id)
     }
 
     /// Where on `id` the pointer is: the pointer less its drawn origin (game pixels, in a window
@@ -343,7 +370,7 @@ impl App {
             Some(gumps::Hit::Item(t)) => Some(t),
             Some(gumps::Hit::Window(_) | gumps::Hit::Gauge) => None,
             None => {
-                let all = self.painter.pick_all(&self.game.data, &mut self.game.world, wx, wy, true, opts);
+                let all = self.painter.targets(&self.game.data, &mut self.game.world, wx, wy, opts);
                 all.into_iter().find(|&o| o != id)
             }
         };
@@ -357,7 +384,7 @@ impl App {
     /// calculateLocation).
     pub(super) fn map_drop(&mut self, id: ObjId, (sx, sy): (i32, i32), at: (i32, i32)) -> Option<u8engine::Place> {
         let opts = self.view.opts;
-        let under = self.painter.pick_all(&self.game.data, &mut self.game.world, sx, sy, true, opts);
+        let under = self.painter.targets(&self.game.data, &mut self.game.world, sx, sy, opts);
         let w = &self.game.world;
         // It lands on what's drawn under the pointer, if that's a floor, a table or the like
         // ("land"): not a wall, door or person, nor anything hidden behind one.
@@ -464,9 +491,13 @@ impl App {
 
     pub(super) fn right_button(&mut self, down: bool) {
         self.right = down;
+        self.right_jumped &= down;
         if down && self.targeting.is_some() {
             self.end_targeting(0); // never mind
             return;
+        }
+        if down && self.cheat.pick.is_some() {
+            return self.cancel_pick();
         }
         if down && self.controlling() && !self.ui_blocking() {
             let now = Instant::now();
@@ -489,15 +520,18 @@ impl App {
                 (self.last_right, self.step_until, self.right_wait) = (None, None, None);
             } else {
                 let combat = self.game.in_combat();
-                self.right_wait = combat.then_some(now + DOUBLE_CLICK);
-                // (In combat the press turns him to the pointer at once, WORLD.C: a kick follows.)
+                let wait = if combat { DOUBLE_CLICK } else { CHORD };
+                self.right_wait = Some(now + wait);
+                // (In combat the press starts him turning to the pointer at once, the step
+                // waiting: WORLD.C commandNoEvents. One way round he steps that way without a
+                // turn; straight behind him he backs off that way, still facing as he was.)
                 let aim = self.pointer().filter(|p| combat && p.1 != mouse::Reach::Short).map(|p| mouse::facing(p.0));
-                if let (Some(d), Some(a)) = (aim, self.game.avatar.as_mut()) {
-                    if !a.busy() && !a.blocking() {
-                        a.dir = d;
+                if let (Some(d), Some(a)) = (aim, self.game.avatar.as_ref()) {
+                    if ![a.dir, (a.dir + 1) % 8, (a.dir + 7) % 8, (a.dir + 4) % 8].contains(&d) {
+                        self.face = Some(d);
                     }
                 }
-                self.step_until = Some(now + TAP_STEP + if combat { DOUBLE_CLICK } else { Duration::ZERO });
+                self.step_until = Some(now + wait + TAP_STEP);
                 self.last_right = (on_avatar || combat).then_some(now);
             }
         }
@@ -643,8 +677,11 @@ impl App {
     pub(super) fn both_buttons(&mut self) {
         self.jump = true;
         self.mouse_jump = true;
-        self.left_jumped = self.left;
-        self.press = None;
+        // (Not a step as well: the right press that began it walks no more. But for the pull-up
+        // from hanging: the held right walks on from the top, WORLD.C.)
+        let hanging = self.game.avatar.as_ref().is_some_and(|a| a.hanging());
+        (self.left_jumped, self.right_jumped) = (self.left, self.right && !hanging);
+        (self.press, self.step_until, self.right_wait) = (None, None, None);
     }
 }
 
@@ -674,6 +711,168 @@ mod tests {
         let r = in_pack(&a, bottle)?;
         a.windows.move_by(pack, 100 - r[0], 40 - r[1]);
         Some((a, pack, bottle))
+    }
+
+    /// Right then left a moment later: a jump, and no step besides; the right held on after it
+    /// walks no more till pressed again.
+    #[test]
+    #[ignore]
+    fn right_then_left_jumps_without_a_step() {
+        let Some((mut a, _, _)) = carrying() else { return };
+        a.windows.close_all();
+        let ((_, (w, h)), z) = (a.world_view(), a.view.zoom as f64);
+        a.mouse = (w as f64 * z * 0.7, h as f64 * z / 2.0); // (off to the right: a walk)
+        a.right_button(true);
+        assert!(a.steering().is_none(), "a right press waits a moment for the left");
+        std::thread::sleep(CHORD / 2);
+        a.left_button(true);
+        assert!(a.jump, "both buttons jump");
+        std::thread::sleep(CHORD + TAP_STEP);
+        assert!(a.steering().is_none(), "no step after the jump, nor while right's held");
+        (a.left, a.jump) = (false, false);
+        a.right_button(false);
+        a.right_button(true);
+        std::thread::sleep(CHORD + Duration::from_millis(20));
+        assert!(a.steering().is_some(), "pressed again, right walks");
+    }
+
+    /// Hanging from a ledge with the right button down (Climbing Classic): the left pressed and
+    /// let go pulls him up, and the right, still down, walks on along the top (WORLD.C).
+    #[test]
+    #[ignore]
+    fn the_pull_up_leaves_the_right_button_walking() {
+        let Some((mut a, _, _)) = carrying() else { return };
+        a.windows.close_all();
+        a.game.set_classic_climbing(true);
+        let at = (13791, 16487, 88); // (map 7, facing north: claude/climbing.md)
+        a.game.put_avatar(7, at);
+        let it = a.game.world.get(AVATAR).unwrap();
+        a.game.world.set(&a.game.data, AVATAR, u8data::map::Item { x: at.0, y: at.1, z: at.2, ..it });
+        a.game.avatar.as_mut().unwrap().dir = 0;
+        look_at(&mut a, 0, 0);
+        // (The pointer somewhere it walks north.)
+        let (cx, cy) = floor_by_avatar(&a, 0, 0);
+        let north = (0..64).map(|k| (cx + 2 * k, cy - 60)).find(|&p| {
+            point_map(&mut a, p);
+            a.pointer().is_some_and(|p| mouse::facing(p.0) == 0 && p.1 == mouse::Reach::Medium)
+        });
+        assert!(north.is_some(), "the pointer north");
+        let run = |a: &mut App, n: usize| {
+            for _ in 0..n {
+                let walk = a.steering();
+                let input = Input { dir: walk.map(|w| w.0), jump: std::mem::take(&mut a.jump), ..Default::default() };
+                a.game.update(1.0 / 30.0, &input);
+                a.game.take_events();
+            }
+        };
+        a.right_button(true);
+        std::thread::sleep(CHORD + Duration::from_millis(20));
+        a.game.fall(AVATAR);
+        run(&mut a, 30);
+        assert!(a.game.avatar.as_ref().unwrap().hanging(), "caught the edge");
+        a.left_button(true);
+        a.left_button(false);
+        assert!(a.steering().is_some(), "the right still walks");
+        run(&mut a, 120);
+        let p = a.game.world.get(AVATAR).map(|it| (it.x, it.y, it.z)).unwrap();
+        assert!(p.2 == 112 && p.1 < 16383, "up and on along the top: {p:?}");
+    }
+
+    /// A fire globe over the Avatar (shape 703, flagged to be clicked through: DLITEM.C
+    /// is_target): drawn on top, but a click on him finds him, not it.
+    #[test]
+    #[ignore]
+    fn the_pointer_goes_through_a_fire_globe() {
+        let Some((mut a, _, _)) = carrying() else { return };
+        a.windows.close_all();
+        let av = a.game.world.get(AVATAR).unwrap();
+        let it = u8data::map::Item { shape: 703, x: av.x + 32, y: av.y + 32, z: av.z, ..Default::default() };
+        let globe = a.game.world.add(&a.game.data, it, true);
+        look_at(&mut a, 0, 0);
+        let r = a.painter.rect(&a.game.world, AVATAR).unwrap();
+        let (data, opts) = (&a.game.data, a.view.opts);
+        let spots: Vec<(i32, i32)> =
+            (r[1]..r[1] + r[3]).flat_map(|y| (r[0]..r[0] + r[2]).map(move |x| (x, y))).collect();
+        let over = spots.iter().filter(|&&(x, y)| a.painter.pick(data, &mut a.game.world, x, y, opts) == Some(globe));
+        let over: Vec<_> = over.copied().collect();
+        assert!(!over.is_empty(), "the globe is drawn over him");
+        for (x, y) in over {
+            let t = a.painter.target(data, &mut a.game.world, x, y, opts);
+            assert_ne!(t, Some(globe), "clicked through at {x}, {y}");
+        }
+        let hit = spots.iter().any(|&(x, y)| {
+            a.painter.pick(data, &mut a.game.world, x, y, opts) == Some(globe)
+                && a.painter.target(data, &mut a.game.world, x, y, opts) == Some(AVATAR)
+        });
+        assert!(hit, "he's found through it");
+    }
+
+    /// In combat, a left press with the pointer three ways round turns him there over a few
+    /// frames, through the ways between, not at once (WORLD.C, ANIM.C turnToFace).
+    #[test]
+    #[ignore]
+    fn in_combat_a_left_press_turns_him_over_a_few_frames() {
+        let Some((mut a, _, _)) = carrying() else { return };
+        a.windows.close_all();
+        a.game.update(1.0 / 30.0, &Input { combat: true, ..Default::default() });
+        tick(&mut a, 60);
+        let from = a.game.avatar.as_ref().unwrap().dir;
+        let to = (from + 3) % 8;
+        look_at(&mut a, 0, 0);
+        let (cx, cy) = floor_by_avatar(&a, 0, 0);
+        let ring = (0..72)
+            .map(|k| (k as f64 * 5f64).to_radians())
+            .map(|t| (cx + (80.0 * t.cos()) as i32, cy + (50.0 * t.sin()) as i32));
+        let spot = ring.collect::<Vec<_>>().into_iter().find(|&p| {
+            point_map(&mut a, p);
+            a.pointer().is_some_and(|p| mouse::facing(p.0) == to && p.1 != mouse::Reach::Short)
+        });
+        assert!(spot.is_some(), "a spot three ways round");
+        a.left_button(true);
+        a.left_button(false);
+        let dir = |a: &App| a.game.avatar.as_ref().unwrap().dir;
+        a.update();
+        let mut seen = vec![dir(&a)];
+        assert_ne!(seen[0], to, "not at once");
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(25));
+            a.update();
+            if seen.last() != Some(&dir(&a)) {
+                seen.push(dir(&a));
+            }
+        }
+        assert_eq!(seen.last(), Some(&to), "turned: {seen:?}");
+        assert!(seen.len() >= 3, "through the ways between: {seen:?}");
+    }
+
+    /// In combat, the pointer straight behind him: he backs off towards it, still facing away.
+    #[test]
+    #[ignore]
+    fn in_combat_the_pointer_behind_backs_off() {
+        let Some((mut a, _, _)) = carrying() else { return };
+        a.windows.close_all();
+        let ((_, (w, h)), z) = (a.world_view(), a.view.zoom as f64);
+        a.mouse = (w as f64 * z * 0.7, h as f64 * z / 2.0);
+        let to = mouse::facing(a.pointer().unwrap().0);
+        a.game.update(1.0 / 30.0, &Input { combat: true, ..Default::default() });
+        tick(&mut a, 60);
+        assert!(a.game.in_combat());
+        let away = (to + 4) % 8;
+        a.game.avatar.as_mut().unwrap().dir = away;
+        let from = a.game.world.get(AVATAR).map(|it| (it.x, it.y)).unwrap();
+        a.right_button(true);
+        assert_eq!(a.game.avatar.as_ref().unwrap().dir, away, "no turn about");
+        std::thread::sleep(DOUBLE_CLICK + Duration::from_millis(20));
+        for _ in 0..40 {
+            let walk = a.steering();
+            let input = Input { dir: walk.map(|w| w.0), ..Default::default() };
+            a.game.update(1.0 / 30.0, &input);
+            a.game.take_events();
+        }
+        let (x, y) = a.game.world.get(AVATAR).map(|it| (it.x, it.y)).unwrap();
+        let (dx, dy) = u8engine::geom::DIRS[to];
+        assert!((x - from.0) * dx + (y - from.1) * dy > 0, "backed off towards the pointer: {from:?} to {:?}", (x, y));
+        assert_eq!(a.game.avatar.as_ref().unwrap().dir, away, "still facing away");
     }
 
     /// The view on the floor by the Avatar, `dx`, `dy` from him (world units).
@@ -863,6 +1062,34 @@ mod tests {
             seen.push(crate::draw::ghost_px(at, o, world_ss).0);
         }
         assert!(seen.windows(2).all(|w| w[1] - w[0] == 1), "on the floor: {seen:?}");
+    }
+
+    /// A body can be dragged about the floor (WORLD.C preDragItem: a dead person, as a thing);
+    /// someone alive can't.
+    #[test]
+    #[ignore]
+    fn a_body_can_be_dragged() {
+        let Some((mut a, _, _)) = carrying() else { return assert!(std::env::var("U8_DATA").is_err()) };
+        a.close_windows();
+        let av = a.game.world.get(AVATAR).unwrap();
+        let id = (2..256u16)
+            .find(|&id| a.game.world.get(id).is_some() && a.game.stats.get(id).is_some_and(|s| !s.dead && !s.immortal))
+            .expect("someone");
+        let mut it = a.game.world.get(id).unwrap();
+        (it.x, it.y, it.z) = (av.x + 64, av.y, av.z);
+        a.game.world.set(&a.game.data, id, it);
+        look_at(&mut a, 0, 0);
+        let mid = |a: &App| on_map(a, id).map(|r| (r[0] + r[2] / 2, r[1] + r[3] * 3 / 4)).unwrap();
+        let (from, to) = (mid(&a), floor_by_avatar(&a, 0, -128));
+        drag(&mut a, from, to, point_map);
+        assert_eq!(a.game.world.get(id).map(|i| (i.x, i.y)), Some((it.x, it.y)), "alive: not carried");
+        a.game.receive_hit(id, 0, 2, 999, u8engine::combat::dmg::PIERCE);
+        tick(&mut a, 60);
+        look_at(&mut a, 0, 0);
+        let (from, lay) = (mid(&a), a.game.world.get(id).map(|i| (i.x, i.y)));
+        assert_eq!(a.game.can_pick_up(id), Ok(()), "within reach");
+        drag(&mut a, from, to, point_map);
+        assert_ne!(a.game.world.get(id).map(|i| (i.x, i.y)), lay, "the body moved");
     }
 
     /// A press that's let go where it was is a click as before: a look, nothing moved; two, a use.

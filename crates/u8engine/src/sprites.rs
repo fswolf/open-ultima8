@@ -67,7 +67,7 @@ impl Game {
     }
 
     /// A sprite no script waits on.
-    fn effect(&mut self, shape: u32, frames: (u32, u32), delay: u32, at: (i32, i32, i32)) {
+    pub(crate) fn effect(&mut self, shape: u32, frames: (u32, u32), delay: u32, at: (i32, i32, i32)) {
         let pid = self.scripts.as_mut().map_or(0, |s| s.vm.spawn_external(0, 0));
         self.start_sprite(pid, shape, frames, 1, delay, at);
     }
@@ -88,6 +88,8 @@ impl Game {
                 return true;
             }
             if let Some(id) = f.field {
+                // (Its scripts go with it, its crackle among them: ITEMCACH.C destroy.)
+                self.end_procs(id);
                 self.world.remove(id);
             }
             self.effect(FIELD_OUT, (0, 9), 2, f.at);

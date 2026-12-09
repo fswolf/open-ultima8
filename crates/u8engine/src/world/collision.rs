@@ -73,12 +73,19 @@ impl World {
         !blocked && resting
     }
 
-    /// The point on top of `id` that shows at (`sx`, `sy`) on the screen (game pixels, as
-    /// `u8render::project` puts things), kept within its footprint.
-    pub fn point_on(&self, id: ObjId, sx: i32, sy: i32) -> Option<(i32, i32, i32)> {
+    /// The point of `id` that shows at (`sx`, `sy`) on the screen (game pixels, as
+    /// `u8render::project` puts things), and whether it's on its top (CAMERA.C
+    /// ScreenToWorldCoords: at the top's height, unless that's past its front corner; then back
+    /// along the line of sight, down its side, and not on top).
+    pub fn point_on(&self, id: ObjId, sx: i32, sy: i32) -> Option<((i32, i32, i32), bool)> {
         let b = self.entries.get(self.index(id)?)?.bounds();
-        let (x, y) = (2 * sx + 4 * (sy + b.z1), 4 * (sy + b.z1) - 2 * sx);
-        Some((x.clamp(b.x0, b.x1), y.clamp(b.y0, b.y1), b.z1))
+        let (x, y, z) = (2 * sx + 4 * (sy + b.z1), 4 * (sy + b.z1) - 2 * sx, b.z1);
+        let d = (x - b.x1).max(y - b.y1);
+        Some(match d {
+            d if d < 0 => ((x, y, z), true),
+            d if z >= d >> 2 => ((x - d, y - d, z - (d >> 2)), false),
+            _ => ((x, y, z), false),
+        })
     }
 
     /// Is there room for `id` with its base at `at` (nothing solid in the way, resting or not)?

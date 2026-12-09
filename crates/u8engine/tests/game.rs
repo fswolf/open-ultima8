@@ -457,6 +457,7 @@ const HOLD: Input = Input {
     attack: false,
     kick: false,
     block: false,
+    face: None,
 };
 
 fn tick(g: &mut Game, input: Input) {

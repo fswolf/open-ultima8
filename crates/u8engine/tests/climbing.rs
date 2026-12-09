@@ -119,8 +119,9 @@ fn catching_a_ledge_classic_and_enhanced() {
     }
 }
 
-/// B5: the pull-up from the hang. Classic: played without a test, up 40 and 48 on; the top is
-/// narrow, so he slides off and falls. Enhanced: he stands there.
+/// B5: the pull-up from the hang. Classic: played without a test, up 40 and 48 on; the button
+/// let go, he stands half over the edge, so he slides off and falls (B6). Enhanced: he stands
+/// there.
 #[test]
 #[ignore]
 fn the_pull_up_classic_and_enhanced() {
@@ -141,6 +142,85 @@ fn the_pull_up_classic_and_enhanced() {
         } else {
             assert_eq!(end, (10767, 2511, 96), "standing on top");
         }
+    }
+}
+
+/// B6: after the pull-up, Classic. It always ends half over the edge, unsupported, and DOS tests
+/// nothing there (GRAVITY.C, ANIMPRIM.C): with the move button still held he walks straight on,
+/// and that walk's first step puts him on the top; let go as the pull-up starts, he stands, the
+/// stand's test fails, and he slides back off. Enhanced: he stands on the top either way. New
+/// game data, each place measured in DOS (claude/climbing.md, 2026-12-09).
+#[test]
+#[ignore]
+fn after_the_pull_up_held_he_walks_on() {
+    // (put at, facing: hangs at, the pull-up ends at, then the first three places on (y))
+    let cases = [
+        (7, (13791, 16487, 88), N, (13791, 16471, 72), (13791, 16415, 112), [16383, 16359, 16343]),
+        (31, (11167, 1495, 72), S, (11167, 1511, 56), (11167, 1559, 96), [1599, 1623, 1647]),
+    ];
+    let start = |classic: bool, map: u16, at: At, dir: usize| {
+        let mut g = game(40)?; // (a new game, moved there)
+        g.set_classic_climbing(classic);
+        g.put_avatar(map, at);
+        let it = g.world.get(AVATAR)?;
+        g.world.set(&g.data, AVATAR, u8data::map::Item { x: at.0, y: at.1, z: at.2, ..it });
+        g.avatar.as_mut()?.dir = dir;
+        Some(g)
+    };
+    for &(map, at, dir, hang, up, step) in &cases {
+        for classic in [true, false] {
+            for held in [true, false] {
+                let mut g = start(classic, map, at, dir).expect("game");
+                let (hung, _) = fall_holding(&mut g, dir);
+                // (Enhanced catches where ours always has, not where DOS does.)
+                assert!(hung.is_some_and(|h| !classic || h == hang), "map {map}, Classic {classic}: hangs {hung:?}");
+                let hold = Input { dir: Some(dir), ..Default::default() };
+                tick(&mut g, Input { jump: true, ..hold });
+                let mut seen = vec![];
+                for _ in 0..120 {
+                    tick(&mut g, if held { hold } else { Input::default() });
+                    assert!(!hanging(&g), "map {map}, Classic {classic}, held {held}: never hangs again");
+                    if seen.last() != Some(&here(&g)) {
+                        seen.push(here(&g));
+                    }
+                }
+                let end = here(&g);
+                if !classic {
+                    assert!(end.2 == up.2, "map {map}, Enhanced, held {held}: on the top: {seen:?}");
+                    continue;
+                }
+                let at_up = seen.iter().position(|&p| p == up);
+                assert!(at_up.is_some(), "map {map}, held {held}: up at {up:?}: {seen:?}");
+                let after = &seen[at_up.unwrap()..];
+                match held {
+                    true => {
+                        let on: Vec<i32> = after.iter().skip(1).take(3).map(|p| p.1).collect();
+                        assert_eq!(on, step, "map {map}: the first steps on: {seen:?}");
+                        assert!(after.iter().all(|p| p.2 == up.2), "map {map}: on along the top: {seen:?}");
+                        let gone = (end.1 - up.1) * crate_dir(dir);
+                        assert!(gone > 64, "map {map}: kept going: {seen:?}");
+                    }
+                    false => {
+                        assert!(end.2 < up.2, "map {map}: let go, slid back and fell: {seen:?}");
+                        if map == 7 {
+                            // (Measured: back by 16423, 16439, 16455, down to z 8, dead.)
+                            let back: Vec<i32> = after.iter().skip(1).take(3).map(|p| p.1).collect();
+                            assert_eq!(back, [16423, 16439, 16455], "map 7: slid back: {seen:?}");
+                            assert!(seen.iter().any(|p| p.2 == 8) && g.avatar_dead(), "map 7: a 104 fall: {seen:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How far a move north (-1) or south (1) goes along y.
+fn crate_dir(dir: usize) -> i32 {
+    if dir == N {
+        -1
+    } else {
+        1
     }
 }
 

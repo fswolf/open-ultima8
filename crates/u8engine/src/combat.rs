@@ -8,7 +8,11 @@ use crate::game::Game;
 use crate::geom::{Bounds, DIRS};
 use crate::monsters::{self, Monster};
 use crate::world::{item_flag, ObjId, AVATAR};
-use u8data::{anim::action, typeflag::family::BREAKABLE, usecode::event};
+use u8data::typeflag::{
+    family::{BREAKABLE, QUANTITY, REAGENT},
+    flag::FIXED,
+};
+use u8data::{anim::action, usecode::event};
 
 /// Damage (and defence) type flags, as U8.EXE's weapon table and ScummVM name them.
 pub mod dmg {
@@ -34,8 +38,6 @@ const STAT_MAX: u8 = 25;
 /// Points of use that make a stat grow (sooner, by chance, the closer it gets).
 const STAT_GROWTH: u32 = 650;
 
-/// How hard a struck thing is knocked (units a tick, each way and up).
-const KNOCK: i32 = 16;
 /// Weapons with an effect of their own (U8SHAPES).
 const BONE_CRUSHER: u32 = 815;
 const SLAYER: u32 = 816;
@@ -52,7 +54,7 @@ const HEAVY: i32 = 6;
 
 impl Game {
     /// `who` swings facing `dir`, reaching `range` steps: strike the first person there, else
-    /// the first thing that minds being hit. True if it struck something.
+    /// the first thing that isn't fixed (ANIMPRIM.C weaponCheck). True if it struck something.
     pub(crate) fn swing(&mut self, who: ObjId, dir: usize, range: i32) -> bool {
         let target = self.swing_target(who, dir, range);
         if let Some(t) = target {
@@ -94,20 +96,15 @@ impl Game {
         let reach = Bounds { x0: b.x0 + dx, y0: b.y0 + dy, x1: b.x1 + dx, y1: b.y1 + dy, ..b };
         let hit = w.touching(reach).into_iter().filter(|&id| id != who);
         let (people, things): (Vec<ObjId>, Vec<ObjId>) = hit.partition(|&id| self.is_person(id));
-        let alive = people.into_iter().find(|&id| self.stats.get(id).is_some_and(|s| !s.dead));
-        alive.or_else(|| things.into_iter().find(|&id| self.minds_hits(id)))
+        let loose = |id: &ObjId| self.world.get(*id).is_some_and(|it| !self.data.typeflags.get(it.shape).has(FIXED));
+        people
+            .into_iter()
+            .find(|&id| self.stats.get(id).is_some_and(|s| !s.dead) && loose(&id))
+            .or_else(|| things.into_iter().find(loose))
     }
 
     pub(crate) fn is_person(&self, id: ObjId) -> bool {
         self.world.get(id).is_some_and(|it| it.npc != 0)
-    }
-
-    /// Has a `gotHit` script?
-    fn minds_hits(&self, id: ObjId) -> bool {
-        let (Some(s), Some(it)) = (&self.scripts, self.world.get(id)) else { return false };
-        let family = self.data.typeflags.get(it.shape).family;
-        let class = crate::usecode::vm::event_class(&s.usecode, id, &it, family, event::GOT_HIT);
-        s.usecode.event(class, event::GOT_HIT).is_some()
     }
 
     /// `target` is struck by `by` (from `dir`, the way `by` faces), as ScummVM's reading of
@@ -116,15 +113,14 @@ impl Game {
     /// stagger (and fight back), or die. A thing struck runs its `gotHit` script, or breaks.
     pub fn receive_hit(&mut self, target: ObjId, by: ObjId, dir: usize, damage: i32, kind: u16) {
         let Some(mut s) = self.stats.get(target).filter(|_| self.is_person(target)) else {
-            self.thing_hit(target, by, dir);
+            self.thing_hit(target, by, damage);
             return;
         };
         if s.dead {
             return;
         }
-        // (Already acting something out, they don't stagger: the original's doAnim won't queue
-        // the stumble behind it. Bentic reading in his chair stays in it.)
-        let busy = self.world.is_acting(target);
+        // Fighting someone already (COMBATBR.C: its brain has a target), as it was struck.
+        let engaged = self.world.in_combat(target) && self.world.target(target).now != 0;
         let kicked = self.is_person(by) && self.world.last_anim(by) == action::KICK;
         let damage = if damage == 0 && self.is_person(by) { self.damage_by(by) } else { damage };
         let kind = if kind == 0 { self.damage_type(by) } else { kind };
@@ -164,16 +160,16 @@ impl Game {
             // struck by nothing (a blast, the water): the Avatar did it; by a thing (a campfire
             // walked into): nobody in particular. A fall of its own: no fight. Already fighting
             // someone, it keeps to them (COMBATBR.C: only a brain with nobody to fight takes the
-            // striker), so a stray blow in the melee starts no quarrel. Only the Avatar's own
-            // blow calls for help.
+            // striker), so a stray blow in the melee starts no quarrel; nor calls for help (ITEM.C:
+            // only one not fighting anyone yet does).
             let at = match by {
                 0 => AVATAR,
                 _ if self.is_person(by) => by,
                 _ => 0,
             };
             let now = self.world.target(target).now;
-            let engaged = self.world.in_combat(target) && now != 0 && now != at && self.fair_game(target, now);
-            if !engaged {
+            let busy_fighting = self.world.in_combat(target) && now != 0 && now != at && self.fair_game(target, now);
+            if !busy_fighting {
                 match at {
                     0 => self.world.set_in_combat(target, true),
                     _ => self.world.set_target(target, at),
@@ -184,7 +180,7 @@ impl Game {
                     self.join_fight(target);
                 }
             }
-            if by == AVATAR {
+            if !engaged {
                 self.call_for_help(target);
             }
         }
@@ -202,7 +198,7 @@ impl Game {
                         a.hurt(damage >= HEAVY);
                     }
                 }
-                _ if !busy => {
+                _ if self.staggers(target, engaged, kicked) => {
                     // Then back to standing (in stance if fighting) the way they faced before: a
                     // reader thrown back in his chair is soon reading again.
                     let facing = self.world.facing(&self.data, target).unwrap_or((dir + 4) % 8);
@@ -235,33 +231,71 @@ impl Game {
         }
     }
 
-    /// `struck` was attacked by the Avatar: everyone alive with the same alignment (side and
-    /// enemies both) within 1024 of the Avatar goes into combat against it, and so runs its
-    /// going-into-combat script: guards shout and come, acolytes and the undead join in,
-    /// townsfolk cry for Beren. ScummVM leaves this a TODO. As DOS has it (claude/attack-compare.md):
-    /// a second acolyte (1/0) joins each time, guard 47 from 1024 away, nobody from 1152 or more;
+    /// Does `id`, hurt, stagger (ITEM.C receiveHit)? Already in a fight (`engaged`), what it's
+    /// doing is cut short for the stumble (killAllButDeathAnim), but not a fall or a getting up;
+    /// a spiked kind (piercing-proof) only one time in ten, or kicked, else it only makes the
+    /// stumble's sounds. Otherwise only if it isn't busy (doAnim won't queue it behind: Bentic
+    /// reading in his chair stays in it).
+    fn staggers(&mut self, id: ObjId, engaged: bool, kicked: bool) -> bool {
+        if engaged {
+            if matches!(self.world.acting(id), Some((action::DIE | action::STAND_UP, ..))) {
+                return false;
+            }
+            let spiked = self.monster(id).is_some_and(|m| m.defence & dmg::PIERCE != 0);
+            if spiked && !kicked && self.world.roll(10) != 0 {
+                let Some(it) = self.world.get(id) else { return false };
+                let dir = self.world.facing(&self.data, id).unwrap_or(0);
+                let frames = self.data.anims.get(it.shape, action::STUMBLE).and_then(|a| a.frames.get(dir).cloned());
+                for f in frames.unwrap_or_default().iter().filter(|f| f.sfx != 0) {
+                    self.sfx(f.sfx as u16, id);
+                }
+                return false;
+            }
+            self.world.stop_acting(&self.data, id);
+            return true;
+        }
+        !self.world.is_acting(id)
+    }
+
+    /// `struck`, newly in a fight, calls for help (NPC.C callForHelp): everyone alive on its side
+    /// (the same alignment) within 1024 of it, bar the Avatar and whoever it's after, goes after
+    /// that one too: into combat (running its going-into-combat script: guards shout and come,
+    /// acolytes and the undead join in, townsfolk cry for Beren) or, fighting already, turning on
+    /// it. A struck guard calls only guards; others don't call children (shapes 707, 708, 835,
+    /// 836). Whoever struck, the Avatar or not. As DOS has it (claude/attack-compare.md): a
+    /// second acolyte (1/0) joins each time, guard 47 from 1024 away, nobody from 1152 or more;
     /// Orlok cries out when Jenna is struck and the other way round; peasant 66 (1/2) stays out
     /// when guard 65 (1/e) is struck, 640 away.
     pub(crate) fn call_for_help(&mut self, struck: ObjId) {
-        /// (Measured in DOS: guard 47 came from 1024 away, nobody from 1152.)
         const CALL_RANGE: i32 = 1024;
-        let Some(side) = self.stats.get(struck).map(|s| (s.alignment, s.enemies)) else { return };
-        let Some(a) = self.world.get(AVATAR) else { return };
-        let near = |it: &u8data::map::Item| (it.x - a.x).abs().max((it.y - a.y).abs()) <= CALL_RANGE;
+        const GUARD: u32 = 574;
+        const KIDS: [u32; 4] = [707, 708, 835, 836];
+        let target = self.world.target(struck).now;
+        let (Some(me), Some(side)) = (self.world.get(struck), self.stats.get(struck).map(|s| s.alignment)) else {
+            return;
+        };
+        if target == 0 {
+            return;
+        }
+        let near = |it: &u8data::map::Item| (it.x - me.x).abs().max((it.y - me.y).abs()) <= CALL_RANGE;
+        let answers = |shape: u32| if me.shape == GUARD { shape == GUARD } else { !KIDS.contains(&shape) };
         let helpers: Vec<ObjId> = (2..256)
-            .filter(|&id| id != struck && !self.world.in_combat(id) && !self.world.is_void(id))
-            .filter(|&id| self.world.get(id).is_some_and(|it| near(&it)))
-            .filter(|&id| self.stats.get(id).is_some_and(|s| !s.dead && (s.alignment, s.enemies) == side))
+            .filter(|&id| id != struck && id != target && !self.world.is_void(id))
+            .filter(|&id| self.world.get(id).is_some_and(|it| near(&it) && answers(it.shape)))
+            .filter(|&id| self.stats.get(id).is_some_and(|s| !s.dead && s.alignment == side))
             .collect();
         for id in helpers {
-            self.world.set_target(id, AVATAR);
-            self.join_fight(id);
+            let joining = !self.world.in_combat(id);
+            self.world.set_target(id, target);
+            if joining {
+                self.join_fight(id);
+            }
         }
     }
 
     /// A thing (not a person) struck from `dir`: its `gotHit` script if it has one; else an
     /// explosive blows up, a breakable breaks, and anything loose is knocked flying.
-    fn thing_hit(&mut self, target: ObjId, by: ObjId, dir: usize) {
+    fn thing_hit(&mut self, target: ObjId, by: ObjId, damage: i32) {
         if self.trigger_with(target, event::GOT_HIT, &[by.to_le_bytes(), [0, 0]].concat()) {
             return;
         }
@@ -272,8 +306,18 @@ impl Game {
         } else if tf.family == BREAKABLE {
             self.world.destroy(&self.data, target);
         } else if !tf.has(u8data::typeflag::flag::FIXED) && tf.weight != 0 {
-            let push = (DIRS[dir].0 * KNOCK, DIRS[dir].1 * KNOCK, KNOCK);
-            self.hurl(target, push, crate::gravity::GRAVITY, None);
+            // Knocked off any way at random: light things further, hard blows higher (ITEM.C
+            // receiveHit; its own weight, not what's inside).
+            let weight = match tf.family {
+                QUANTITY => (tf.weight as i32 * it.quality as i32 + 9) / 10,
+                REAGENT => tf.weight as i32 * it.quality as i32,
+                _ => tf.weight as i32 * 10,
+            };
+            let lift = (damage >> 3).max(1);
+            let speed = ((255 - weight) >> 6).max(1) * lift;
+            let mut way = || (self.world.roll(11) as i32 - 5) * speed;
+            let push = (way(), way(), self.world.roll(10) as i32 * lift);
+            self.hurl(target, push, 2, None);
         }
     }
 
@@ -447,6 +491,7 @@ impl Game {
         // spell combat (SPELCMBT) with the rest. What they act out is replaced by the fall below.
         self.end_procs(id);
         self.stop_walking(id);
+        let target = self.world.target(id); // (one that rises again goes back to it)
         self.world.set_in_combat(id, false);
         self.world.set_overlay(id, None);
         // A kind with no death in ANIM.DAT but a way of getting up (shape 209): that, played
@@ -474,7 +519,7 @@ impl Game {
         if foe && self.world.in_combat(AVATAR) {
             self.ui_event(crate::usecode::UiEvent::Victory);
         }
-        self.monster_died(id, kind);
+        self.monster_died(id, kind, target);
         // Down for good, it acts out nothing more (ITEM.C receiveHit: not one that rises again).
         if let Some(s) = self.stats.get_mut(id).filter(|_| !self.rising.iter().any(|r| r.0 == id)) {
             s.anim_lock = true;

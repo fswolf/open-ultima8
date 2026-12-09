@@ -8,6 +8,11 @@ use crate::combat::dmg;
 pub const GHOST: u32 = 411;
 pub const SKULL: u32 = 413;
 
+/// Kinds that now and then fidget mid-fight (MONDATA.C: their record's flag 1; COMBATBR.C
+/// process, one turn in ten): ghoul, ghost, skeleton, torax, troll, demon, golem, seeker,
+/// changeling, small spider and lizard, kith, the invisible, small insect, air servant.
+pub const FIDGETY: [u32; 15] = [142, 411, 119, 120, 83, 96, 214, 509, 357, 807, 806, 76, 808, 824, 377];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Monster {
     pub name: &'static str,

@@ -378,3 +378,43 @@ fn the_skull_of_quakes_opens_the_catacombs() {
     assert!(other.contains(&(352, 6, 14335, 3839, 48)) && !other.contains(&(352, 6, 14079, 3839, 40)), "{other:?}");
     assert_eq!(pad(&mut g), (21503, 11167), "the pad carries the Avatar");
 }
+
+/// Summon Daemon, then Banish Daemon on it (DAEMSPEL): the Avatar is let go after (its inline
+/// part clears the stasis through `this`, a pointer into the spell's own stack, read once the
+/// spell has ended: the copy's own).
+#[test]
+#[ignore]
+fn banishing_a_summoned_daemon_lets_the_avatar_go() {
+    let Some(mut g) = game(40) else { return };
+    let (summon, banish) = (sorcery(&mut g, 9, 0x0a), sorcery(&mut g, 9, 0x0b));
+    let play = |g: &mut Game, target: Option<u16>, secs: f32| {
+        for _ in 0..(secs * 30.0) as usize {
+            g.update(1.0 / 30.0, &Input::default());
+            g.stats.get_mut(AVATAR).unwrap().hp = 60;
+            for e in g.take_events() {
+                let vm = g.vm().unwrap();
+                match e {
+                    UiEvent::Bark { pid, .. } => vm.finish(pid, 0),
+                    UiEvent::Ask { pid, options, .. } => vm.answer(pid, &options, 0),
+                    UiEvent::Target { pid } => vm.finish(pid, target.unwrap_or(AVATAR) as u32),
+                    _ => {}
+                }
+            }
+        }
+    };
+    let daemons =
+        |g: &Game| -> Vec<u16> { (2..256).filter(|&i| g.world.get(i).is_some_and(|x| x.shape == 96)).collect() };
+    let before = daemons(&g);
+    g.trigger(summon, event::USE);
+    play(&mut g, None, 20.0);
+    let daemon = *daemons(&g).iter().find(|d| !before.contains(d)).expect("a daemon summoned");
+    g.trigger(banish, event::USE);
+    play(&mut g, Some(daemon), 30.0);
+    assert!(g.world.get(daemon).is_none(), "banished");
+    assert!(!g.in_stasis(), "the Avatar let go");
+    let at = g.world.get(AVATAR).map(|a| (a.x, a.y));
+    for _ in 0..30 {
+        g.update(1.0 / 30.0, &Input { dir: Some(2), ..Default::default() });
+    }
+    assert_ne!(g.world.get(AVATAR).map(|a| (a.x, a.y)), at, "and walks");
+}

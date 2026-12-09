@@ -106,6 +106,7 @@ impl App {
                 self.save_to(u8data::save::QUICK_SLOT, "Quick save");
             }
             Command::Menu if self.targeting.is_some() => self.end_targeting(0),
+            Command::Menu if self.cheat.pick.is_some() => self.cancel_pick(),
             Command::Menu => {
                 let closed = self.close() | self.close_windows();
                 if !closed {
@@ -122,6 +123,20 @@ impl App {
                 }
             }
             Command::Settings => self.open_settings(false),
+            Command::Cheats => self.open_cheats(),
+            Command::Cheat(k) if self.cheats => self.cheat_key(k),
+            // (Cheats off: the F-key does what it does unshifted.)
+            Command::Cheat(k) => {
+                use crate::cheats::CheatKey as K;
+                let plain = match k {
+                    K::Monster => Command::Settings,
+                    K::Weapons => Command::CycleUpscaler,
+                    K::Bombs => Command::ToggleCutaway,
+                    K::Hardiness | K::Restore | K::EndFights => Command::ToggleRoofs,
+                    K::Armour | K::Die => Command::ToggleEditor,
+                };
+                return self.command(plain);
+            }
             Command::CycleUpscaler => v.mode = v.mode.next(),
             Command::ToggleRoofs => v.opts.roofs = !v.opts.roofs,
             Command::ToggleEditor => {

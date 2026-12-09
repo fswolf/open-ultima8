@@ -348,6 +348,19 @@ please [report it](../../issues).
 **Settings → Game → Cheats** turns on the original developers' own cheat menu: click the Avatar to create
 items, cast any spell, set the time, jump ahead in the story.
 
+With cheats on, **`** opens the cheat panel, the original's own debugging window:
+- **Avatar:** the Hackmover (move and use anything, at any distance), toughness (normal, can't die,
+  can't be hurt), strength, dexterity, intelligence, restore, die.
+- **Teleport:** to any NPC by number, to any place (X, Y, Z, map), to a map's teleport egg.
+- **People:** set someone on someone, send someone somewhere (both picked with the pointer), make a
+  monster, end every fight nearby, see and change anyone's stats.
+- **Things:** drop every weapon, bombs, every armour; see a thing's stats and change its quality.
+- **World:** the hour, any usecode flag by its bit number, footpads and egg bounds drawn on the map,
+  play any sound effect or song.
+
+The original's F-keys work too: Shift-F1 to F5 (monster, weapons, bombs, toughness, armour), Alt-F4
+(restore), Alt-F5 (die), Ctrl-F4 (end fights).
+
 `u8tool U8 kit 9 from=1` writes a tester's save in slot 9 from save 1: the Avatar at its best,
 carrying every school's magic and the recall item (which takes you to Tenebrae, the Plateau, the
 Catacombs, the Hall of the Mountain King, Argentrock Isle, Carthax Lake or Daemon's Crag).

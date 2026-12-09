@@ -233,3 +233,27 @@ fn the_unseen_avatar_isnt_followed() {
     play_with(&mut g, 8, |g| nearest = nearest.min(gap(g)));
     assert!(nearest < from - 64, "seen, he comes: {from} to {nearest}");
 }
+
+/// A guard struck by a creature, not the Avatar, calls the guards about too (NPC.C callForHelp,
+/// for whoever struck): guard 47 nearby goes after the creature, not the Avatar.
+#[test]
+#[ignore]
+fn a_guard_struck_by_a_creature_calls_the_guards() {
+    let Some(mut g) = beside(40, 46) else { return };
+    let guard = g.world.get(46).unwrap();
+    let egg = |x: i32, y: i32| u8data::map::Item {
+        x: guard.x + x,
+        y: guard.y + y,
+        z: guard.z,
+        quality: 142,
+        mapnum: 2 << 3 | 2,
+        ..Default::default()
+    };
+    let near = (-4i32..=4).flat_map(|x| (-4i32..=4).map(move |y| (x * 64, y * 64)));
+    let ghoul = near.filter(|&(x, y)| x.abs().max(y.abs()) >= 128).find_map(|(x, y)| g.hatch_monster(egg(x, y)));
+    let ghoul = ghoul.expect("room by the guard");
+    g.receive_hit(46, ghoul, 0, 1, dmg::NORMAL);
+    assert_eq!(g.world.target(46).now, ghoul, "the guard turns on it");
+    assert_eq!(g.world.target(47).now, ghoul, "and calls guard 47");
+    assert!(g.world.in_combat(47));
+}

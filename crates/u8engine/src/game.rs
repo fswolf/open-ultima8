@@ -27,6 +27,8 @@ pub use items::{DropKind, Place};
 pub const TICK_HZ: f32 = 30.0;
 /// Ticks between fast-area checks.
 const FAST_AREA_EVERY: u32 = 10;
+/// The splash a step in the shallows makes.
+const SPLASH: u32 = 475;
 /// Real seconds per game day: a game hour is 15 real minutes, as in the DOS game (its clock,
 /// KERNEL.DAT entry 20, runs 30 a second, 27000 to the hour).
 pub const DAY_SECONDS: u32 = 24 * 900;
@@ -44,7 +46,7 @@ pub struct Game {
     pub world: World,
     pub avatar: Option<Avatar>,
     pub scripts: Option<Scripts>,
-    maps: Vec<u16>,
+    pub(crate) maps: Vec<u16>,
     /// Maps visited this session, as they were left (opened doors stay open).
     pub(crate) visited: HashMap<u16, World>,
     hatcher: Hatcher,
@@ -64,8 +66,8 @@ pub struct Game {
     pub(crate) looked: Option<(ObjId, u32)>,
     /// Speech that's a look's (never gestured to).
     pub(crate) said_by_look: Vec<crate::usecode::Pid>,
-    /// The dead who'll rise again, and ticks till they do.
-    pub(crate) rising: Vec<(ObjId, u32)>,
+    /// The dead who'll rise again, ticks till they do, and whom they were fighting.
+    pub(crate) rising: Vec<(ObjId, u32, crate::world::Target)>,
     /// The Avatar's healing and hunger (see [`heal`](crate::heal)).
     pub(crate) recovery: crate::heal::Recovery,
     /// A Grant Peace being cast (see [`peace`](crate::peace)).
@@ -81,6 +83,9 @@ pub struct Game {
     pub stats: Stats,
     /// The Avatar died: the game is over until a save is loaded.
     pub(crate) avatar_dead: bool,
+    /// The cheats' Hackmover (WORLD.C, avatar.f_2b): the player moves and uses anything,
+    /// however far, things are put where they're dropped (no throw), the living picked up too.
+    pub hackmover: bool,
     /// Use built up towards the Avatar's next STR, DEX, INT point (see `combat::grow`).
     pub(crate) growth: [u32; 3],
     /// Where people last were and what they touched there (see [`touch`](crate::touch)).
@@ -96,7 +101,7 @@ pub struct Game {
     /// A new game: hatch the FIRST egg on the first tick (the opening scene).
     new_game: bool,
     /// Game hour the NPC schedules last ran for (None: run them on the next tick).
-    scheduled: Option<u32>,
+    pub(crate) scheduled: Option<u32>,
     tick: u32,
     tick_clock: f32,
     map_changed: bool,
@@ -142,6 +147,7 @@ impl Game {
         let mut g = Game {
             stats,
             avatar_dead: false,
+            hackmover: false,
             growth: [0; 3],
             footing: HashMap::new(),
             avatar: None,
@@ -308,6 +314,9 @@ impl Game {
         let falling = self.flights.iter().any(|f| f.id == AVATAR);
         let input = if self.in_stasis() { Input::default() } else { *input };
         let (strength, airwalk) = self.stats.get(AVATAR).map_or((0, false), |s| (s.str as i32, s.airwalk));
+        if let (Some(d), Some(a)) = (self.world.avatar_turned.take(), self.avatar.as_mut()) {
+            a.dir = d; // (a script turned him: his next move starts from there)
+        }
         let avatar_moved = match &mut self.avatar {
             // (Falling, only the move button counts: held, he may catch a ledge.)
             Some(a) if !self.avatar_dead && falling => a.keep_holding(&mut self.world, input.dir.is_some()),
@@ -361,7 +370,16 @@ impl Game {
         let mine = self.avatar.as_mut().map(Avatar::take_sounds).unwrap_or_default();
         for (sfx, who, step) in mine.into_iter().map(|(s, step)| (s, AVATAR, step)).chain(self.world.take_sounds()) {
             match step {
-                Some(run) => self.ui_event(UiEvent::Step { sfx, item: who, run }),
+                Some(run) => {
+                    // A step in the shallows splashes (ANIMCALL.C generalAnimCall: shape 475's
+                    // frames 0 to 7 at the feet, a frame a tick).
+                    if sfx == crate::world::WET_STEP {
+                        if let Some(it) = self.world.get(who) {
+                            self.effect(SPLASH, (0, 7), 1, (it.x, it.y, it.z));
+                        }
+                    }
+                    self.ui_event(UiEvent::Step { sfx, item: who, run })
+                }
                 None => self.sfx(sfx, who),
             }
         }
@@ -456,8 +474,12 @@ impl Game {
     }
 
     /// The opening: the original hatches the "FIRST" usecode egg (shape 73, quality 36) that sits
-    /// near the shore where a new game starts.
+    /// near the shore where a new game starts, the Avatar held still first (PREAMBLE.C: he lies,
+    /// gets up and is greeted before the player has him; Devon's talk lets him go).
     fn start_new_game(&mut self) {
+        if let Some(s) = &mut self.scripts {
+            s.vm.stasis = true;
+        }
         let first =
             self.world.objects().find(|&id| self.world.get(id).is_some_and(|it| it.shape == 73 && it.quality == 36));
         match first {

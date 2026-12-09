@@ -186,9 +186,16 @@ impl Game {
         }
         let Some(t) = self.quarry(id) else {
             f.walk = None;
-            f.wait = IDLE_TICKS;
+            self.wander(id, f, true); // (no one to fight: COMBATBR.C process)
             return;
         };
+        // A kind given to it fidgets one turn in ten (COMBATBR.C process: a turn is a swing, or
+        // a whole walk up to its quarry, not each step of it).
+        let shape = self.world.get(id).map_or(0, |it| it.shape);
+        if f.walk.is_none() && crate::monsters::FIDGETY.contains(&shape) && self.world.roll(10) == 0 {
+            self.wander(id, f, false);
+            return;
+        }
         let want = self.dir_to(id, t);
         if self.in_reach(id, want, t) {
             f.walk = None;
@@ -218,10 +225,9 @@ impl Game {
         // Someone unseen isn't followed (COMBATBR.C process), but by ghosts and their skulls:
         // only struck when in reach, else the fighter wanders.
         let unseen = self.world.get(t).is_some_and(|it| it.flags & item_flag::INVISIBLE != 0);
-        let shape = self.world.get(id).map_or(0, |it| it.shape);
         if unseen && shape != crate::monsters::GHOST && shape != crate::monsters::SKULL {
             f.walk = None;
-            self.wander(id, f);
+            self.wander(id, f, true);
             return;
         }
         // Close in, planning again as the quarry moves.
@@ -309,17 +315,18 @@ impl Game {
         if self.select_target(id, CLONE_LOOK) {
             return false;
         }
-        self.wander(id, f);
+        self.wander(id, f, true);
         true
     }
 
-    /// COMBATBR.C wander(1): with no fidget of its kind (actions 47, 48), or 1 time in 2, it
-    /// waits 2 to 3 seconds (the original loiters half of these times); else it fidgets.
-    fn wander(&mut self, id: ObjId, f: &mut Fighter) {
+    /// COMBATBR.C wander: `roam` (wander(1)), with no fidget of its kind (actions 47, 48) or
+    /// 1 time in 2, it waits 2 to 3 seconds (the original loiters half of these times); else,
+    /// or not roaming, it fidgets (if it has one).
+    fn wander(&mut self, id: ObjId, f: &mut Fighter, roam: bool) {
         let shape = self.world.get(id).map_or(0, |it| it.shape);
         let has = |a| self.data.anims.get(shape, a).is_some_and(|x| x.frames.iter().any(|d| !d.is_empty()));
         let fidgets = [FIDGET, FIDGET + 1].map(has);
-        if fidgets == [false, false] || self.world.roll(2) == 0 {
+        if roam && (fidgets == [false, false] || self.world.roll(2) == 0) {
             f.wait = (2 + self.world.roll(2)) * 30;
             return;
         }

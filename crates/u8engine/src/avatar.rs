@@ -34,12 +34,17 @@ pub struct Input {
     pub kick: bool,
     /// Block, in combat stance (held).
     pub block: bool,
+    /// In combat, a press away from where he faces (edge-triggered): he turns that way over a
+    /// few frames, not at once (WORLD.C, ANIM.C turnToFace). With a swing, one way round he
+    /// steps round and swings; further, he only turns. Busy, nothing.
+    pub face: Option<usize>,
 }
 
 /// A point on a thing in the world (what the pointer is over).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Aim {
     pub at: (i32, i32, i32),
+    /// What it's on the top of (0: nothing, the pointer on a side).
     pub on: ObjId,
 }
 
@@ -491,6 +496,15 @@ impl Avatar {
             world.set_in_combat(AVATAR, self.combat);
             let a = if self.combat { action::READY_WEAPON } else { action::UNREADY_WEAPON };
             self.then.extend([(a, None), (self.stance(), None)]);
+        } else if let Some(d) = input.face.filter(|&d| self.combat && d != self.dir && !self.blocking) {
+            if !self.busy() {
+                let next_to = d == (self.dir + 1) % 8 || d == (self.dir + 7) % 8;
+                if input.attack && next_to && self.strikes() < 2 {
+                    self.then.extend([(self.stance(), Some(d)), (action::ATTACK, Some(d)), (self.stance(), None)]);
+                } else {
+                    self.turn_to(d, true);
+                }
+            }
         } else if (input.attack || input.kick) && self.combat && self.strikes() < 2 {
             // (One swing playing and one to come at most: ANIM.C's avatarSwing.)
             let a = if input.attack { action::ATTACK } else { action::KICK };
@@ -643,6 +657,8 @@ impl Avatar {
         } else if how == 1 {
             self.queue(action::JUMP_UP, None);
         } else {
+            // He lands with his corner 32 on from the point (ANIM.C: his footprint's far side).
+            let aim = aim.map(|a| Aim { at: (a.at.0 + 32, a.at.1 + 32, a.at.2), ..a });
             let reach = |aim: Aim, it: Item| {
                 let far = (aim.at.0 - it.x).abs().max((aim.at.1 - it.y).abs()) >> 5;
                 self.strength >= far && world.index(aim.on).is_some_and(|i| world.entry(i).traits.land)

@@ -543,6 +543,47 @@ fn tarna_goes_about_her_business_after_the_execution() {
     assert!(moved && g.world.last_anim(8) != action::READY_WEAPON, "she moves on");
 }
 
+/// The opening (PREAMBLE.C): the Avatar is held still while he lies, gets up and Devon greets
+/// him, whatever the player presses (DOS: the walk button held throughout, he doesn't move); the
+/// talk over, he walks.
+#[test]
+#[ignore]
+fn the_opening_holds_the_avatar_till_devon_has_spoken() {
+    use u8engine::usecode::UiEvent;
+    let Some(mut g) = saved(0) else { return };
+    let west = Input { dir: Some(6), ..Default::default() };
+    let at = |g: &Game| g.world.get(AVATAR).map(|it| (it.x, it.y));
+    let start = at(&g);
+    let (mut greeted, mut done) = (false, false);
+    for _ in 0..20 * 30 {
+        g.update(1.0 / 30.0, &west);
+        for e in g.take_events() {
+            match e {
+                UiEvent::Bark { pid, item, .. } => {
+                    greeted |= item == 2; // (Devon)
+                    g.vm().unwrap().finish(pid, 0);
+                }
+                UiEvent::Ask { pid, options, .. } => {
+                    g.vm().unwrap().answer(pid, &options, options.len() - 1);
+                    done = true;
+                }
+                _ => {}
+            }
+        }
+        if !done {
+            assert_eq!(at(&g), start, "held still (greeted {greeted})");
+        } else if !g.in_stasis() {
+            break;
+        }
+    }
+    assert!(greeted && done && !g.in_stasis(), "the talk over, he's let go");
+    for _ in 0..60 {
+        g.update(1.0 / 30.0, &west);
+        answer(&mut g);
+    }
+    assert_ne!(at(&g), start, "and walks");
+}
+
 /// Devon wandering into his campfire is burnt (its gotHit strikes him) and goes into combat, but
 /// after nobody: a blow from a thing names no one to fight (ITEM.C receiveHit). He doesn't go
 /// for the Avatar. Struck by nothing at all, he does (the Avatar did it).
@@ -1072,4 +1113,38 @@ fn the_avatar_walks_to_the_altar_as_in_dos() {
     // pixel or two.)
     assert!((x - 8059).abs() <= 16 && (y - 24907).abs() <= 16, "at the altar's corner: {:?}", (x, y));
     assert_eq!(face, Some(6), "facing west");
+}
+
+/// Stratos (her rock on map 37, her egg STRATHAT bringing him to her): she lifts the Avatar, talks and
+/// sets him down. Her script's bobbing can leave him a few units into the rock, and the next
+/// action on the ground steps him up onto it (ANIMPRIM.C superlegal_move); he used to drop
+/// through it into the sky about two times in three. The turn she gives him (dir 7) holds, so
+/// he's set down where DOS sets him: (10734, 17325, 112) every time in five DOS runs, whatever
+/// the time taken to answer.
+#[test]
+#[ignore]
+fn stratos_sets_the_avatar_down_on_her_rock() {
+    use u8engine::usecode::UiEvent;
+    for delay in [0, 60, 90, 150, 240] {
+        let Some(mut g) = saved(2) else { return };
+        g.put_avatar(37, (10700, 17260, 112)); // (on her rock, in her egg's reach)
+        let mut asks: Vec<(usize, u16, Vec<String>)> = vec![];
+        for t in 0..90 * 30 {
+            g.update(1.0 / 30.0, &Input::default());
+            for e in g.take_events() {
+                match e {
+                    UiEvent::Bark { pid, .. } => g.vm().unwrap().finish(pid, 0),
+                    UiEvent::Ask { pid, options, .. } => asks.push((t + delay, pid, options)),
+                    _ => {}
+                }
+            }
+            if let Some(i) = asks.iter().position(|a| a.0 <= t) {
+                let (_, pid, o) = asks.remove(i);
+                g.vm().unwrap().answer(pid, &o, o.len() - 1);
+            }
+        }
+        let a = g.world.get(AVATAR).unwrap();
+        assert_eq!((a.x, a.y, a.z), (10734, 17325, 112), "answering after {delay} ticks");
+        assert!(!g.in_stasis() && !g.stats.get(AVATAR).unwrap().dead);
+    }
 }

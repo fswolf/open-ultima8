@@ -419,6 +419,166 @@ fn kicks_land_and_blocks_soften_blows() {
     step(&mut g, Input::default(), 0.1);
 }
 
+/// Struck while fighting (ITEM.C receiveHit), a monster's swing or step is cut short and it
+/// stumbles (a ghoul, every blow that hurts); a spiked kind (a troll: piercing-proof) only one
+/// blow in ten.
+#[test]
+#[ignore]
+fn struck_in_a_fight_they_stagger() {
+    use u8data::anim::action;
+    use u8engine::combat::dmg;
+    let Some(mut g) = by_the_docks() else { return };
+    // A ghoul coming for the Avatar: each blow, mid-walk or mid-swing, it stumbles.
+    let ghoul = hatch_near(&mut g, 142).expect("room");
+    g.world.set_target(ghoul, AVATAR);
+    let mut staggered = 0;
+    for _ in 0..10 {
+        for _ in 0..300 {
+            if g.world.acting(ghoul).is_some_and(|a| matches!(a.0, action::WALK | action::ATTACK | action::ADVANCE)) {
+                break;
+            }
+            g.update(1.0 / 30.0, &Input::default());
+        }
+        g.stats.get_mut(ghoul).unwrap().hp = 50;
+        g.receive_hit(ghoul, AVATAR, 2, 1, dmg::PIERCE);
+        staggered += g.world.acting(ghoul).is_some_and(|a| a.0 == action::STUMBLE) as u32;
+        g.stats.get_mut(AVATAR).unwrap().hp = 30;
+    }
+    assert_eq!(staggered, 10, "every time");
+    g.receive_hit(ghoul, AVATAR, 2, 999, dmg::PIERCE);
+    // A troll, the same way: about one blow in ten.
+    let troll = hatch_near(&mut g, 83).expect("room");
+    g.world.set_target(troll, AVATAR);
+    let mut staggered = 0;
+    for _ in 0..100 {
+        for _ in 0..300 {
+            if g.world.acting(troll).is_some_and(|a| a.0 != action::STUMBLE) {
+                break;
+            }
+            g.update(1.0 / 30.0, &Input::default());
+        }
+        g.stats.get_mut(troll).unwrap().hp = 200;
+        g.receive_hit(troll, AVATAR, 2, 1, dmg::PIERCE);
+        staggered += g.world.acting(troll).is_some_and(|a| a.0 == action::STUMBLE) as u32;
+        g.stats.get_mut(AVATAR).unwrap().hp = 30;
+    }
+    assert!((2..=25).contains(&staggered), "{staggered} of 100");
+}
+
+/// Every kind in the monster table (bar the Avatar, the invisible and the people put there by
+/// name) staggers the same way when hurt in a fight: each blow, or one in ten for the spiked.
+/// (Ghosts and air servants are hurt only by magic: struck here with magic too.)
+#[test]
+#[ignore]
+fn every_kind_staggers_as_in_dos() {
+    use u8data::anim::action;
+    use u8engine::combat::dmg;
+    let kinds = [142, 411, 119, 120, 83, 96, 214, 509, 357, 574, 807, 806, 76, 824, 708, 200, 187, 269, 377];
+    let mut failed = vec![];
+    for shape in kinds {
+        let Some(mut g) = by_the_docks() else { return };
+        let Some(m) = hatch_near(&mut g, shape) else {
+            failed.push((shape, "no room"));
+            continue;
+        };
+        g.world.set_target(m, AVATAR);
+        let spiked = u8engine::monsters::get(shape).is_some_and(|k| k.defence & dmg::PIERCE != 0);
+        let mut staggered = 0;
+        for _ in 0..40 {
+            for _ in 0..200 {
+                if g.world.acting(m).is_some_and(|a| a.0 != action::STUMBLE) {
+                    break;
+                }
+                g.update(1.0 / 30.0, &Input::default());
+                answer(&mut g);
+                g.stats.get_mut(AVATAR).unwrap().hp = 60;
+            }
+            g.stats.get_mut(m).unwrap().hp = 500;
+            g.receive_hit(m, AVATAR, 2, 1, dmg::PIERCE | dmg::MAGIC);
+            staggered += g.world.acting(m).is_some_and(|a| a.0 == action::STUMBLE) as u32;
+        }
+        let ok = if spiked { (1..=12).contains(&staggered) } else { staggered >= 38 };
+        if !ok {
+            failed.push((shape, if spiked { "spiked" } else { "plain" }));
+            eprintln!("{shape}: staggered {staggered} of 40");
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// A new game by the docks, the opening played out, and a way to hatch a creature near.
+fn by_the_docks() -> Option<Game> {
+    let dir = PathBuf::from(std::env::var("U8_DATA").ok()?);
+    let mut g = Game::open(&dir, Some(0), Some(3)).ok()?;
+    for _ in 0..20 * 30 {
+        g.update(1.0 / 30.0, &Input::default());
+        answer(&mut g);
+    }
+    Some(g)
+}
+fn hatch_near(g: &mut Game, shape: u32) -> Option<u16> {
+    let a = g.world.get(AVATAR)?;
+    let egg = |x: i32, y: i32| u8data::map::Item {
+        x: a.x + x,
+        y: a.y + y,
+        z: a.z,
+        quality: shape as u16,
+        mapnum: 2 << 3 | 2,
+        ..Default::default()
+    };
+    let near = (-5i32..=5).flat_map(|x| (-5i32..=5).map(move |y| (x * 64, y * 64)));
+    near.filter(|&(x, y)| x.abs() + y.abs() > 64).find_map(|(x, y)| g.hatch_monster(egg(x, y)))
+}
+
+/// Fighting, a kind given to it (MONDATA.C flag 1) fidgets now and then (COMBATBR.C: one turn
+/// in ten); one that isn't, never.
+#[test]
+#[ignore]
+fn some_kinds_fidget_mid_fight() {
+    for (shape, fidgety) in [(142, true), (119, true), (96, true), (574, false)] {
+        let Some(mut g) = by_the_docks() else { return };
+        let m = hatch_near(&mut g, shape).expect("room");
+        g.world.set_target(m, AVATAR);
+        let mut fidgets = 0;
+        for _ in 0..60 * 30 {
+            let was = g.world.acting(m).map(|a| a.0);
+            g.update(1.0 / 30.0, &Input::default());
+            answer(&mut g);
+            let now = g.world.acting(m).map(|a| a.0);
+            fidgets += (now != was && matches!(now, Some(0x2f | 0x30))) as u32;
+            g.stats.get_mut(AVATAR).unwrap().hp = 60;
+            g.stats.get_mut(m).unwrap().hp = 200;
+        }
+        assert_eq!(fidgets > 0, fidgety, "shape {shape}: {fidgets} fidgets");
+    }
+}
+
+/// A skeleton struck down rises 2 to 25 seconds later (ITEM.C receiveHit; not when burnt) and
+/// goes back to whom it was fighting (its combat brain lives on), on its kind's side again
+/// (NPC.C insertNpcData).
+#[test]
+#[ignore]
+fn a_risen_skeleton_goes_back_to_its_quarry() {
+    use u8engine::combat::dmg;
+    let Some(mut g) = by_the_docks() else { return };
+    let (bones, ghoul) = (hatch_near(&mut g, 119).expect("room"), hatch_near(&mut g, 142).expect("room"));
+    g.stats.get_mut(bones).unwrap().alignment = g.stats.get(AVATAR).unwrap().alignment; // (summoned)
+    g.world.set_target(bones, ghoul);
+    g.receive_hit(bones, ghoul, 2, 999, dmg::PIERCE);
+    assert!(g.stats.get(bones).unwrap().dead);
+    let mut ticks = 0;
+    while g.stats.get(bones).unwrap().dead && ticks < 26 * 30 {
+        g.update(1.0 / 30.0, &Input::default());
+        answer(&mut g);
+        g.stats.get_mut(ghoul).unwrap().hp = 200;
+        g.stats.get_mut(AVATAR).unwrap().hp = 60;
+        ticks += 1;
+    }
+    assert!((2 * 30..=25 * 30 + 2).contains(&ticks), "up after {ticks} ticks");
+    assert_eq!(g.world.target(bones).now, ghoul, "back after the ghoul");
+    assert_eq!(g.stats.get(bones).unwrap().alignment, 8, "its kind's side again");
+}
+
 #[test]
 #[ignore]
 fn blows_land_as_often_as_the_originals() {
@@ -479,14 +639,18 @@ fn blood_fanfares_and_bursting_seekers() {
 fn drowning_leaves_the_view_over_the_water() {
     let Some(dir) = std::env::var_os("U8_DATA") else { return };
     let mut g = Game::open(std::path::Path::new(&dir), Some(0), None).unwrap(); // the Docks
-    g.vm().unwrap().kill_all(); // no opening scene: the view follows the Avatar
-    g.follow_avatar();
+
+    // The opening played out first (he's held till Devon has greeted him).
+    for _ in 0..20 * 30 {
+        g.update(1.0 / 30.0, &Input::default());
+        answer(&mut g);
+    }
+    assert!(!g.in_stasis(), "the opening over");
     let mut a = g.world.get(AVATAR).unwrap();
     (a.x, a.y, a.z) = (11720, 6450, 48); // on the pier, near its open end
     g.world.set(&g.data, AVATAR, a);
     let (mut last, mut rings, mut levels) = (None, std::collections::BTreeMap::new(), vec![]);
     for t in 0..240 {
-        g.follow_avatar(); // (whatever the opening scene's left running says)
         g.update(1.0 / 30.0, &Input { dir: Some(5), ..Default::default() });
         if !g.avatar_dead() {
             last = g.camera();
@@ -505,7 +669,10 @@ fn drowning_leaves_the_view_over_the_water() {
     assert_eq!(levels, [0; 4], "at the water's level");
     assert!(starts.windows(2).all(|w| (25..=27).contains(&(w[1] - w[0]))), "{starts:?}");
     assert!(g.avatar_dead(), "drowned");
-    assert_eq!(g.world.get(AVATAR).map(|a| (a.x, a.y, a.z)), Some((0, 0, 0)), "the body put away");
+    // The body put away at 0,0,0 (the water's script: no longer followed, moved there, struck
+    // dead); his death's fall then plays there, which moves him a little.
+    let body = g.world.get(AVATAR).map(|a| (a.x, a.y, a.z)).unwrap();
+    assert!(body.0.abs() <= 256 && body.1.abs() <= 256 && body.2 == 0, "the body put away: {body:?}");
     let (at, was) = (g.camera().unwrap(), last.unwrap());
     assert!((at.0 - was.0).abs() < 64 && (at.1 - was.1).abs() < 64, "the view stays: {at:?} vs {was:?}");
 }
@@ -738,8 +905,14 @@ fn a_ghost_sends_skulls_that_burst() {
             .filter(|&id| g.world.get(id).is_some_and(|it| it.shape == SKULL) && alive(id))
             .collect::<Vec<_>>()
     };
-    let run =
-        |g: &mut Game, n: usize| (0..n).map(|_| (g.update(1.0 / 30.0, &Input::default()), skulls(g).len()).1).max();
+    // (He's kept alive, so the ghost goes on fighting him to the end.)
+    let run = |g: &mut Game, n: usize| {
+        (0..n)
+            .map(|_| {
+                (g.update(1.0 / 30.0, &Input::default()), g.stats.get_mut(AVATAR).unwrap().hp = 60, skulls(g).len()).2
+            })
+            .max()
+    };
     // A swing pulls one off, sent after the ghost's quarry...
     g.world.set_target(ghost, AVATAR);
     g.world.play(&g.data, ghost, action::ATTACK, 6).expect("the ghost swings");
@@ -787,11 +960,14 @@ fn a_ghost_sends_skulls_that_burst() {
 
 /// The Flame Sting sets fire where its blows land (ANIMCALL.C hitAnimCall): a flare 96 ahead of
 /// the Avatar, a fire field there 3 ticks on that burns whoever stands in it, gone after 90
-/// ticks as it dies down. A kick with it in hand sets nothing alight.
+/// ticks as it dies down, its crackle with it. A kick with it in hand sets nothing alight; a
+/// blow at a loose thing does.
 #[test]
 #[ignore]
 fn the_flame_sting_sets_fire_where_it_strikes() {
+    use u8data::map::Item;
     use u8engine::equip::{worn, Slot};
+    use u8engine::usecode::UiEvent;
     let Some(mut g) = game(40) else { return };
     let step = |g: &mut Game, input: Input, ticks: usize| {
         (0..ticks).for_each(|_| {
@@ -837,6 +1013,21 @@ fn the_flame_sting_sets_fire_where_it_strikes() {
     assert!(find(&g, 381).is_some(), "dying down");
     step(&mut g, Input::default(), 30);
     assert!(find(&g, 381).is_none() && find(&g, 480).is_none(), "all gone");
+    // Its crackle (FIREFELD's anim starts PENT's loop of sound 0x87 on it) ends with it: it
+    // used to go on till the map changed.
+    g.take_events();
+    let crackle = (0..600).any(|_| {
+        step(&mut g, Input::default(), 1);
+        g.take_events().iter().any(|e| matches!(e, UiEvent::Sfx { sfx: 0x87, item, .. } if *item == field))
+    });
+    assert!(!crackle, "the crackle stopped");
+    // A blow at a loose thing sets fire too (ANIMCALL.C hitAnimCall: whatever the blow reaches).
+    g.world.set(&g.data, m, Item { x: her.x + 2000, ..g.world.get(m).unwrap() });
+    let me = g.world.get(AVATAR).unwrap();
+    let pot = g.world.add(&g.data, Item { shape: 333, x: me.x + 64, y: me.y, z: me.z, ..Default::default() }, true);
+    assert_eq!(g.swing_target(AVATAR, 2, 1), Some(pot));
+    step(&mut g, Input { attack: true, ..Default::default() }, 1);
+    assert!((0..30).any(|_| (step(&mut g, Input::default(), 1), find(&g, 480).is_some()).1), "a flare");
 }
 
 /// Bone Crusher cracks on every blow; Slayer's killing blow brings lightning and thunder
@@ -932,4 +1123,112 @@ fn khumash_gors_ghost_vanishes_leaving_his_things() {
     }
     let sword = held.into_iter().find(|&i| g.world.get(i).is_some_and(|t| t.shape == 821)).unwrap();
     assert_eq!(g.world.get(sword).unwrap().flags & u8engine::world::item_flag::DISPOSABLE, 0, "kept");
+}
+
+/// A blow with no one in reach strikes the first loose thing there (ANIMPRIM.C weaponCheck's
+/// second pass): with weight, it's knocked off a little way at random (ITEM.C receiveHit).
+/// Ours only struck things with a script for being hit.
+#[test]
+#[ignore]
+fn a_blow_strikes_loose_things() {
+    use u8data::{map::Item, typeflag::flag};
+    let Some(mut g) = game(40) else { return };
+    let step = |g: &mut Game, input: Input, ticks: usize| (0..ticks).for_each(|_| _ = g.update(1.0 / 30.0, &input));
+    let m = 7; // (Mordea's spot, moved out of the way)
+    let her = g.world.get(m).unwrap();
+    g.world.set(&g.data, m, Item { x: her.x + 2000, ..her });
+    let mut a = g.world.get(AVATAR).unwrap();
+    (a.x, a.y, a.z) = (her.x - 64, her.y, her.z);
+    g.world.set(&g.data, AVATAR, a);
+    g.avatar.as_mut().unwrap().dir = 2;
+    step(&mut g, Input { combat: true, ..Default::default() }, 1);
+    step(&mut g, Input::default(), 45);
+    // (A kind with weight and no script of its own for being hit.)
+    let uc = &g.scripts.as_ref().unwrap().usecode;
+    let plain = |s: u32| {
+        let it = Item { shape: s, ..Default::default() };
+        let class = u8engine::usecode::vm::event_class(uc, 0, &it, 0, u8data::usecode::event::GOT_HIT);
+        uc.event(class, u8data::usecode::event::GOT_HIT).is_none()
+    };
+    let shape = (1..1024u32)
+        .find(|&s| {
+            let t = g.data.typeflags.get(s);
+            t.family == 0 && t.weight > 3 && !t.has(flag::FIXED) && t.x == 2 && t.z > 0 && plain(s)
+        })
+        .unwrap();
+    let at = (her.x, her.y, her.z);
+    let id = g.world.add(&g.data, Item { shape, x: at.0, y: at.1, z: at.2, ..Default::default() }, true);
+    assert_eq!(g.swing_target(AVATAR, 2, 1), Some(id), "shape {shape} in reach");
+    // (Knocked any way at random, so it may come down where it was: a few blows.)
+    let moved = (0..5).any(|_| {
+        step(&mut g, Input { attack: true, ..Default::default() }, 1);
+        step(&mut g, Input::default(), 45);
+        g.world.get(id).map(|i| (i.x, i.y, i.z)) != Some(at)
+    });
+    assert!(moved, "shape {shape} knocked");
+}
+
+/// A dead creature's body opens from any distance, as any NPC is used (WORLD.C: no reach test for
+/// an NPC; ITEM.C Item::use: dead, its gump opens), but what's in it can only be taken within
+/// reach (WORLD.C preDragItem: canReach of the body it's in).
+#[test]
+#[ignore]
+fn a_far_body_opens_but_gives_nothing_up() {
+    let Some(mut g) = by_the_docks() else { return assert!(std::env::var("U8_DATA").is_err()) };
+    let ghoul = hatch_near(&mut g, 142).expect("room");
+    g.receive_hit(ghoul, 0, 2, 999, u8engine::combat::dmg::PIERCE);
+    for _ in 0..60 {
+        g.update(1.0 / 30.0, &Input::default());
+        answer(&mut g);
+    }
+    assert!(g.stats.get(ghoul).is_some_and(|s| s.dead), "dead");
+    let a = g.world.get(AVATAR).unwrap();
+    let mut it = g.world.get(ghoul).unwrap();
+    (it.x, it.y) = (a.x + 640, a.y);
+    g.world.set(&g.data, ghoul, it);
+    let coin =
+        g.world.add(&g.data, u8data::map::Item { shape: 143, x: it.x, y: it.y, z: it.z, ..Default::default() }, true);
+    g.world.put_into(&g.data, coin, ghoul);
+    assert!(g.can_use(ghoul), "used from afar");
+    assert!(g.use_item(ghoul), "opened");
+    assert!(g.world.get(ghoul).is_some_and(|i| i.flags & u8engine::world::item_flag::GUMP_OPEN != 0));
+    assert_eq!(g.can_pick_up(coin), Err("You can't reach that."), "nothing taken from afar");
+}
+
+/// In combat a press away from where he faces turns him over a few frames, through each way
+/// between (ANIM.C turnToFace: a combat stand for each), not at once; a swing one way round
+/// steps round and swings, further round only turns him (WORLD.C).
+#[test]
+#[ignore]
+fn in_combat_he_turns_over_a_few_frames() {
+    let Some(mut g) = game(40) else { return };
+    let step = |g: &mut Game, input: Input| {
+        g.update(1.0 / 30.0, &input);
+        g.avatar.as_ref().unwrap().dir
+    };
+    step(&mut g, Input { combat: true, ..Default::default() });
+    (0..45).for_each(|_| _ = step(&mut g, Input::default()));
+    let from = g.avatar.as_ref().unwrap().dir;
+    let to = (from + 3) % 8;
+    let first = step(&mut g, Input { face: Some(to), ..Default::default() });
+    assert_ne!(first, to, "not at once");
+    let mut seen = vec![first];
+    for _ in 0..60 {
+        let d = step(&mut g, Input::default());
+        if seen.last() != Some(&d) {
+            seen.push(d);
+        }
+    }
+    assert_eq!(seen.last(), Some(&to), "turned: {seen:?}");
+    assert!(seen.contains(&((from + 1) % 8)) && seen.contains(&((from + 2) % 8)), "through each way: {seen:?}");
+    // A swing far round: a turn, no swing. One way round: steps round and swings.
+    use u8data::anim::action::ATTACK;
+    let swung = |g: &mut Game, face: usize| {
+        step(g, Input { face: Some(face), attack: true, ..Default::default() });
+        (0..60).any(|_| (step(g, Input::default()), g.avatar.as_ref().unwrap().action() == ATTACK).1)
+    };
+    assert!(!swung(&mut g, from), "far round, no swing");
+    let d = (from + 1) % 8;
+    assert!(swung(&mut g, d), "one way round, a swing");
+    assert_eq!(g.avatar.as_ref().unwrap().dir, d);
 }

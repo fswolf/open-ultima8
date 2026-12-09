@@ -12,6 +12,7 @@
 //! - [`game`]: a session tying them together, advanced with [`game::Game::update`].
 pub mod avatar;
 pub mod camera;
+pub mod cheats;
 pub mod combat;
 pub mod eggs;
 pub mod equip;

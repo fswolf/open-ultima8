@@ -154,3 +154,25 @@ fn beren_holds_the_thief_still_while_he_speaks() {
     assert!(says(&said, 32, "What seems to be the problem?"), "{said:?}");
     assert!(held.iter().any(|&h| h), "held still at some point");
 }
+
+/// Beren called off his own map (Korick robbed, map 39) stays where he appears for the whole
+/// scene (DOS, steal-compare D02): his arriving starts his walk to his post, which the script
+/// stops straight after. Brought from another map, his arriving ran a tick late, after the
+/// stop, and he walked off as he spoke.
+#[test]
+#[ignore]
+fn beren_called_from_his_map_stays_put() {
+    let Some(mut g) = at(39, (12313, 16463, 48)) else { return };
+    make_room(&mut g);
+    let pack = g.backpack().unwrap();
+    g.move_item(30506, Place::Into { container: pack, at: (20, 20) }).unwrap();
+    let mut was = None;
+    let said = play_with(&mut g, 40, |g| {
+        let shown = g.world.index(32).is_some_and(|i| g.world.entry(i).shown());
+        if let Some(b) = g.world.get(32).filter(|_| shown && !g.avatar_dead()) {
+            let w = *was.get_or_insert((b.x, b.y));
+            assert!((b.x - w.0).abs().max((b.y - w.1).abs()) < 16, "Beren walked off from {w:?} to {:?}", (b.x, b.y));
+        }
+    });
+    assert!(was.is_some() && says(&said, 32, "What seems to be the problem?"), "{said:?}");
+}

@@ -296,7 +296,7 @@ impl Avatar {
 
     /// The action's done: the other foot leads next (walking); down on whatever is underneath
     /// after a jump or a climb, or more than a step over it, falling; climbing Classic, falling
-    /// from anywhere not supported (ANIMPRIM.C checkGravity); on to the next.
+    /// from anywhere not supported (ANIMPRIM.C checkGravity, GRAVITY.C); on to the next.
     fn finish(&mut self, gd: &GameData, world: &mut World, j: Act) {
         if crate::world::two_step(j.flags) {
             self.first = !self.first;
@@ -318,7 +318,10 @@ impl Avatar {
                 }
             }
         }
-        if world.classic && unsupported(gd, world) {
+        // (Not after the pull-up with the move button held: it always ends half over the edge,
+        // and DOS tests nothing there; the walk the button asks for tests once it's moved him on.)
+        let walks_on = j.action == action::CLIMB_UP && self.held;
+        if world.classic && !walks_on && unsupported(gd, world) {
             self.stop();
             self.drop = true;
             return;

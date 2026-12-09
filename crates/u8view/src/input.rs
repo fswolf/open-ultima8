@@ -52,6 +52,10 @@ pub enum Command {
     MusicPrev,
     VolumeDown,
     VolumeUp,
+    /// `: the cheat panel (with cheats on).
+    Cheats,
+    /// The original's cheat F-keys with Shift, Alt or Ctrl (with cheats on).
+    Cheat(crate::cheats::CheatKey),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -68,6 +72,7 @@ impl From<winit::keyboard::ModifiersState> for Mods {
 }
 
 pub fn bind(k: KeyCode, m: Mods) -> Option<Command> {
+    use crate::cheats::CheatKey;
     use Command::*;
     Some(match k {
         KeyCode::KeyX if m.alt => Quit,
@@ -81,6 +86,15 @@ pub fn bind(k: KeyCode, m: Mods) -> Option<Command> {
         KeyCode::KeyZ => Paperdoll,
         KeyCode::KeyC => Combat,
         KeyCode::Space => Jump,
+        KeyCode::Backquote => Cheats,
+        KeyCode::F1 if m.shift => Cheat(CheatKey::Monster),
+        KeyCode::F2 if m.shift => Cheat(CheatKey::Weapons),
+        KeyCode::F3 if m.shift => Cheat(CheatKey::Bombs),
+        KeyCode::F4 if m.shift => Cheat(CheatKey::Hardiness),
+        KeyCode::F5 if m.shift => Cheat(CheatKey::Armour),
+        KeyCode::F4 if m.alt => Cheat(CheatKey::Restore),
+        KeyCode::F5 if m.alt => Cheat(CheatKey::Die),
+        KeyCode::F4 if m.ctrl => Cheat(CheatKey::EndFights),
         KeyCode::F1 => Settings,
         KeyCode::F2 => CycleUpscaler,
         KeyCode::F3 => ToggleCutaway,

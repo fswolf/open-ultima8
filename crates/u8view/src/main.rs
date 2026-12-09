@@ -23,6 +23,7 @@ mod art;
 #[cfg(feature = "audio")]
 mod audio;
 mod book;
+mod cheats;
 mod commands;
 mod controls;
 mod cover;
@@ -109,6 +110,9 @@ const STAT_NAMES: usize = 0;
 const STAT_VALUES: usize = 12;
 /// A quick right click still takes one careful step this long.
 const TAP_STEP: Duration = Duration::from_millis(200);
+/// A right press waits this long for the left one (both: a jump) before it walks (ours: the
+/// buttons are seldom pressed in the same instant).
+const CHORD: Duration = Duration::from_millis(100);
 
 /// Who moved the one pointer last (the mouse, the pad's stick, a finger).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +132,8 @@ struct App {
     view: View,
     held: Held,
     jump: bool,
+    /// In combat, a turn to start towards this way (see `Input::face`).
+    face: Option<usize>,
     /// The jump came from the mouse: aim it with the pointer.
     mouse_jump: bool,
     /// Draw or put away the weapon (C, double right click on the Avatar).
@@ -138,7 +144,8 @@ struct App {
     kick: bool,
     guard: bool,
     last_left: Option<Instant>,
-    /// In combat, when a right press may start walking (after a double click's time).
+    /// When a right press may start walking: after a moment for the left button (a jump), in
+    /// combat after a double click's time (a kick).
     right_wait: Option<Instant>,
     /// The last right press near the Avatar (half a double click).
     last_right: Option<Instant>,
@@ -163,11 +170,16 @@ struct App {
     right: bool,
     /// The left press was half of a both-buttons jump, not a click.
     left_jumped: bool,
+    /// The right press was half of one: it doesn't walk till let go (WORLD.C: a both-buttons
+    /// press never starts the walk).
+    right_jumped: bool,
     /// Alt-H: left-handed mouse.
     swapped: bool,
     fullscreen: bool,
-    /// The original's cheats (Settings): the Avatar's developers' menu.
+    /// The original's cheats (Settings): the Avatar's developers' menu, and the cheat panel.
     cheats: bool,
+    /// The cheat panel's numbers and picks.
+    cheat: cheats::State,
     /// Restored content (Settings; `u8engine::restore`).
     restored: bool,
     /// Climbing, Classic or Enhanced (Settings; `Game::set_classic_climbing`).
@@ -302,6 +314,7 @@ impl App {
             },
             held: Held::default(),
             jump: false,
+            face: None,
             mouse_jump: false,
             combat: false,
             attack: false,
@@ -322,9 +335,11 @@ impl App {
             left: false,
             right: false,
             left_jumped: false,
+            right_jumped: false,
             swapped: false,
             fullscreen: false,
             cheats: false,
+            cheat: cheats::State::default(),
             restored: false,
             classic_climbing: true,
             classic_containers: true,
@@ -414,6 +429,7 @@ impl App {
             ui.clear();
         }
         self.windows.new_map(); // item ids are per map
+        self.cheat.new_map();
         (self.item_drag, self.press_item, self.win_drag, self.pending_look) = (None, None, None, None);
         (self.drag_ghost, self.drag_cursor) = (None, None);
         self.painter.sync(&self.game.data, &mut self.game.world, [0; 4]);

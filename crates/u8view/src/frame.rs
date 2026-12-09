@@ -55,21 +55,16 @@ impl App {
         // (From the pad with nothing leaning and the pointer not moved since it walked: the way
         // the Avatar faces, not where the pointer was left.)
         let facing = self.pad_aim == Some(pad::Aim::Facing);
-        if (input.attack || input.kick || input.block) && input.dir.is_none() && !facing {
-            // Not facing the pointer (WORLD.C): a block press or a kick only turns him, a swing
-            // turns him first, and busy he does none of it.
-            let aim = self.pointer().filter(|p| p.1 != mouse::Reach::Short).map(|p| mouse::facing(p.0));
-            if let (Some(d), Some(a)) = (aim, self.game.avatar.as_mut()) {
-                if a.dir != d && !a.blocking() {
-                    let free = !a.busy();
-                    if free {
-                        a.dir = d;
-                    }
-                    input.kick = false;
-                    input.attack &= free;
-                    if input.block {
-                        (input.block, self.guard) = (false, false);
-                    }
+        input.face = std::mem::take(&mut self.face).filter(|_| free);
+        if (input.attack || input.kick || input.block) && input.dir.is_none() {
+            // Not facing the pointer (WORLD.C): a block press or a kick only turns him (the
+            // game turns him over a few frames), a swing turns him and swings if it's one way
+            // round; busy, he does none of it.
+            if let Some(d) = self.away() {
+                input.face = Some(d);
+                input.kick = false;
+                if input.block {
+                    (input.block, self.guard) = (false, false);
                 }
             }
         }
@@ -81,7 +76,7 @@ impl App {
             } else if let Some((s, reach)) = self.pointer() {
                 input.dir = Some(mouse::facing(s));
                 (input.run, input.careful) = (reach == mouse::Reach::Long, reach == mouse::Reach::Short);
-                input.aim = self.aim_point();
+                input.aim = Some(self.aim_point());
             }
         }
         if self.pending_look.is_some_and(|(_, t)| now >= t) {

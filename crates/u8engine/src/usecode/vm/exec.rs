@@ -290,8 +290,16 @@ impl Vm {
                     let mut nst = Stack { class, ip: off + delta + BASE, ..st.clone() };
                     nst.write(st.bp + 2, &0xFFFFu16.to_le_bytes());
                     nst.write(st.bp + 4, &0xFFFFu16.to_le_bytes());
+                    // `this` (the pointer at bp+6, to where our spawn put it, above the frame)
+                    // points into the copy: it's read after we've ended (DAEMSPEL's banish lets
+                    // the Avatar go from its inline part).
+                    let np = if self.at_capacity() { 0 } else { self.alloc_pid() };
+                    let this = u32::from_le_bytes(nst.read(st.bp + 6, 4).try_into().unwrap_or_default());
+                    if this >> 16 == pid as u32 && (this & 0xFFFF) as usize > st.bp + 6 {
+                        nst.write(st.bp + 6, &((np as u32) << 16 | this & 0xFFFF).to_le_bytes());
+                    }
                     let item = self.me(pid).item;
-                    let np = self.add_proc(None, Body::Uc(nst), item, 0);
+                    let np = if np == 0 { 0 } else { self.add_proc(Some(np), Body::Uc(nst), item, 0) };
                     st.push2(np)?; // (the code goes on to make it wait: `spawn delay; implies`)
                     self.run_now(np, ucf, host);
                 }

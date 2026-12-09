@@ -1,6 +1,8 @@
 //! Settings (F1, or the book's Options): a panel over the game with a tab for each kind of
 //! setting and one listing the controls. Keys, mouse, pad and touch move about it; drawn at the
-//! screen's resolution in the books' typeface. The viewer supplies the rows' values.
+//! screen's resolution in the books' typeface. The viewer supplies the rows' values. The cheat
+//! panel (see `cheats`) is the same panel with its own tabs, and numbers typed in.
+use crate::cheats::Cheat;
 use crate::pagefont::PageFont;
 use u8render::{text, Canvas};
 use winit::keyboard::KeyCode;
@@ -94,12 +96,16 @@ pub const KEYS: &[(&str, &str)] = &[
     ("N / Shift-N", "next / previous song"),
     ("Alt-H", "swap the mouse buttons"),
     ("Alt-X, Ctrl-Q", "quit"),
+    ("`", "the cheat panel (Cheats on)"),
+    ("Shift-F1 to F5", "cheats: monster, weapons, bombs, toughness, armour"),
+    ("Alt-F4, F5, Ctrl-F4", "cheats: restore, die, end fights"),
     ("", "Mouse"),
     ("Hold right", "walk to the pointer (far: run)"),
     ("Tap right", "one careful step"),
     ("Both buttons", "jump"),
     ("Left / double click", "look / use"),
     ("Left drag", "move a thing"),
+    ("Right behind, combat", "walk backwards"),
     ("Left in combat", "block (while held)"),
     ("Double left, combat", "swing"),
     ("Double right, Avatar", "weapon out or away"),
@@ -126,11 +132,46 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Two finger tap", "the right button's tap"),
 ];
 
-/// What the player did: change a setting by a step (`wrap`: past the end goes round, as Enter
-/// and clicks do; the arrows stop at the ends), or put the panel away.
+/// A row: a setting, or (on the cheat panel) a cheat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    Set(Setting),
+    Cheat(Cheat),
+}
+
+/// Which panel: the settings or the cheats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Settings,
+    Cheats,
+}
+
+impl Kind {
+    fn tabs(self) -> &'static [&'static str] {
+        match self {
+            Kind::Settings => &TABS,
+            Kind::Cheats => &crate::cheats::TABS,
+        }
+    }
+    fn title(self) -> &'static str {
+        match self {
+            Kind::Settings => "Settings",
+            Kind::Cheats => "Cheats",
+        }
+    }
+    /// The tab listing the controls (the settings' last).
+    fn keys_tab(self) -> Option<usize> {
+        (self == Kind::Settings).then_some(KEYS_TAB)
+    }
+}
+
+/// What the player did: change a row by a step (`wrap`: past the end goes round, as Enter and
+/// clicks do; the arrows stop at the ends), type a digit into it (None: take the last one off),
+/// or put the panel away.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Out {
-    Change(Setting, i32, bool),
+    Change(Row, i32, bool),
+    Type(Row, Option<u32>),
     Close,
 }
 
@@ -158,12 +199,13 @@ const LIGHT: [u8; 3] = [226, 220, 208];
 const DIM: [u8; 3] = [150, 144, 136];
 
 pub struct Panel {
+    pub kind: Kind,
     pub tab: usize,
     /// The highlighted row (or, on the keys tab, the first line shown).
     pub row: usize,
     scroll: usize,
-    /// The current tab's rows: (setting, label, value), from the viewer.
-    pub rows: Vec<(Setting, String, String)>,
+    /// The current tab's rows: (row, label, value), from the viewer.
+    pub rows: Vec<(Row, String, String)>,
     /// Opened from the book's Options: putting it away goes back there.
     pub from_menu: bool,
     hits: Vec<([i32; 4], Hit)>,
@@ -172,12 +214,20 @@ pub struct Panel {
 
 impl Panel {
     pub fn new(from_menu: bool) -> Self {
-        Self { tab: 0, row: 0, scroll: 0, rows: vec![], from_menu, hits: vec![], font: PageFont::new() }
+        Self::of(Kind::Settings, from_menu)
+    }
+
+    pub fn of(kind: Kind, from_menu: bool) -> Self {
+        Self { kind, tab: 0, row: 0, scroll: 0, rows: vec![], from_menu, hits: vec![], font: PageFont::new() }
+    }
+
+    fn on_keys(&self) -> bool {
+        self.kind.keys_tab() == Some(self.tab)
     }
 
     /// How many lines the tab has.
     fn len(&self) -> usize {
-        if self.tab == KEYS_TAB {
+        if self.on_keys() {
             KEYS.len()
         } else {
             self.rows.len()
@@ -191,7 +241,7 @@ impl Panel {
     }
 
     fn turn(&mut self, d: i32) {
-        self.set_tab((self.tab as i32 + d).rem_euclid(TABS.len() as i32) as usize);
+        self.set_tab((self.tab as i32 + d).rem_euclid(self.kind.tabs().len() as i32) as usize);
     }
 
     fn step(&mut self, d: i32) {
@@ -200,12 +250,34 @@ impl Panel {
     }
 
     fn change(&self, d: i32, wrap: bool) -> Option<Out> {
-        let s = self.rows.get(self.row).filter(|_| self.tab != KEYS_TAB)?;
+        let s = self.rows.get(self.row).filter(|_| !self.on_keys())?;
         Some(Out::Change(s.0, d, wrap))
     }
 
     pub fn key(&mut self, k: KeyCode, shift: bool) -> Option<Out> {
         use KeyCode as K;
+        if self.kind == Kind::Cheats {
+            // (Numbers are typed in: the digits go to the row, Backspace takes one off.)
+            const DIGITS: [KeyCode; 10] = [
+                K::Digit0,
+                K::Digit1,
+                K::Digit2,
+                K::Digit3,
+                K::Digit4,
+                K::Digit5,
+                K::Digit6,
+                K::Digit7,
+                K::Digit8,
+                K::Digit9,
+            ];
+            let row = self.rows.get(self.row).map(|r| r.0);
+            match (k, DIGITS.iter().position(|&d| d == k)) {
+                (K::Backquote, _) => return Some(Out::Close),
+                (K::Backspace, _) => return row.map(|r| Out::Type(r, None)),
+                (_, Some(d)) => return row.map(|r| Out::Type(r, Some(d as u32))),
+                _ => {}
+            }
+        }
         match k {
             K::Escape | K::F1 | K::Backspace => return Some(Out::Close),
             K::Tab if shift => self.turn(-1),
@@ -235,7 +307,7 @@ impl Panel {
     /// The pointer moved: the row under it is highlighted. True if that changed.
     pub fn hover(&mut self, x: i32, y: i32) -> bool {
         match self.hit(x, y) {
-            Some(Hit::Row(i, _)) if i != self.row && self.tab != KEYS_TAB => {
+            Some(Hit::Row(i, _)) if i != self.row && !self.on_keys() => {
                 self.row = i;
                 true
             }
@@ -247,7 +319,7 @@ impl Panel {
     pub fn click(&mut self, x: i32, y: i32) -> Option<Out> {
         match self.hit(x, y) {
             Some(Hit::Tab(t)) => self.set_tab(t),
-            Some(Hit::Row(i, part)) if self.tab != KEYS_TAB => {
+            Some(Hit::Row(i, part)) if !self.on_keys() => {
                 self.row = i;
                 return self.change(if part == 0 { 1 } else { part }, part == 0);
             }
@@ -277,20 +349,21 @@ impl Panel {
     pub fn draw(&mut self, canvas: &mut Canvas, ss: u32, view: (u32, u32)) {
         let s = ss as i32;
         let r = Self::rect(view);
-        let keys = self.tab == KEYS_TAB;
+        let keys = self.on_keys();
+        let tabs = self.kind.tabs();
         // Everything behind darkened; the panel, its edge.
         fill(canvas, [0, 0, view.0 as i32 * s, view.1 as i32 * s], [0, 0, 0, 110]);
         let px = |v: [i32; 4]| [v[0] * s, v[1] * s, v[2] * s, v[3] * s];
         fill(canvas, px([r[0] - 1, r[1] - 1, r[2] + 2, r[3] + 2]), [120, 88, 48, 255]);
         fill(canvas, px(r), [22, 19, 28, 240]);
         let mut hits = vec![(r, Hit::Panel)];
-        self.put(canvas, ss, "Settings", TITLE, GOLD, (r[0] + 10, r[1] + 5), Align::Left);
+        self.put(canvas, ss, self.kind.title(), TITLE, GOLD, (r[0] + 10, r[1] + 5), Align::Left);
         let close = [r[0] + r[2] - 18, r[1] + 4, 14, 14];
         self.put(canvas, ss, "×", TITLE, DIM, (close[0] + 7, close[1]), Align::Centre);
         hits.push((close, Hit::Close));
         // Tabs.
-        let tw = (r[2] - 16) / TABS.len() as i32;
-        for (t, name) in TABS.iter().enumerate() {
+        let tw = (r[2] - 16) / tabs.len() as i32;
+        for (t, name) in tabs.iter().enumerate() {
             let at = [r[0] + 8 + t as i32 * tw, r[1] + 23, tw - 2, 15];
             let on = t == self.tab;
             fill(canvas, px(at), if on { [86, 62, 34, 255] } else { [36, 32, 44, 255] });
@@ -366,10 +439,10 @@ impl Panel {
         if more.1 {
             tri(canvas, (x1, r[1] + r[3] - FOOT - 2), false);
         }
-        let hint = if keys {
-            "Up, Down: scroll   Tab, Q, E: other tabs   Esc: close"
-        } else {
-            "Up, Down: choose   Left, Right: change   Tab, Q, E: tabs   Esc: close"
+        let hint = match (keys, self.kind) {
+            (true, _) => "Up, Down: scroll   Tab, Q, E: other tabs   Esc: close",
+            (false, Kind::Settings) => "Up, Down: choose   Left, Right: change   Tab, Q, E: tabs   Esc: close",
+            (false, Kind::Cheats) => "Up, Down: choose   Left, Right, digits: change   Enter: do   Esc: close",
         };
         self.put(canvas, ss, hint, SMALL, DIM, (r[0] + r[2] / 2, r[1] + r[3] - FOOT + 3), Align::Centre);
         // (The rows first: a row's arrows are found before the row.)
@@ -413,7 +486,7 @@ mod tests {
 
     fn panel() -> Panel {
         let mut p = Panel::new(false);
-        p.rows = ON_TAB[0].iter().map(|&s| (s, format!("{s:?}"), "on".into())).collect();
+        p.rows = ON_TAB[0].iter().map(|&s| (Row::Set(s), format!("{s:?}"), "on".into())).collect();
         p
     }
 
@@ -432,11 +505,11 @@ mod tests {
     #[test]
     fn keys_move_about_and_change() {
         let mut p = panel();
-        assert_eq!(p.key(KeyCode::ArrowRight, false), Some(Out::Change(Setting::Upscaler, 1, false)));
+        assert_eq!(p.key(KeyCode::ArrowRight, false), Some(Out::Change(Row::Set(Setting::Upscaler), 1, false)));
         p.key(KeyCode::ArrowDown, false);
         p.key(KeyCode::ArrowDown, false);
-        assert_eq!(p.key(KeyCode::ArrowLeft, false), Some(Out::Change(Setting::Zoom, -1, false)));
-        assert_eq!(p.key(KeyCode::Enter, false), Some(Out::Change(Setting::Zoom, 1, true)));
+        assert_eq!(p.key(KeyCode::ArrowLeft, false), Some(Out::Change(Row::Set(Setting::Zoom), -1, false)));
+        assert_eq!(p.key(KeyCode::Enter, false), Some(Out::Change(Row::Set(Setting::Zoom), 1, true)));
         p.key(KeyCode::ArrowUp, false);
         p.key(KeyCode::ArrowUp, false);
         p.key(KeyCode::ArrowUp, false);
@@ -466,10 +539,10 @@ mod tests {
         let y = r[1] + TOP + ROW + 5; // the second row
         assert!(p.hover(r[0] + 40, y));
         assert_eq!(p.row, 1);
-        assert_eq!(p.click(r[0] + 40, y), Some(Out::Change(Setting::Scale, 1, true)));
+        assert_eq!(p.click(r[0] + 40, y), Some(Out::Change(Row::Set(Setting::Scale), 1, true)));
         let x1 = r[0] + r[2] - 10;
-        assert_eq!(p.click(x1 - 2, y), Some(Out::Change(Setting::Scale, 1, false)));
-        assert_eq!(p.click(x1 - 96, y), Some(Out::Change(Setting::Scale, -1, false)));
+        assert_eq!(p.click(x1 - 2, y), Some(Out::Change(Row::Set(Setting::Scale), 1, false)));
+        assert_eq!(p.click(x1 - 96, y), Some(Out::Change(Row::Set(Setting::Scale), -1, false)));
         let tw = (r[2] - 16) / TABS.len() as i32;
         assert_eq!(p.click(r[0] + 8 + 3 * tw + 5, r[1] + 28), None);
         assert_eq!(p.tab, 3);

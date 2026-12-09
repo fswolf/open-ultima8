@@ -676,4 +676,18 @@ impl Painter {
     pub fn pick(&mut self, gd: &GameData, world: &mut World, sx: i32, sy: i32, opts: DrawOpts) -> Option<ObjId> {
         self.pick_all(gd, world, sx, sy, true, opts).into_iter().next()
     }
+
+    /// What the pointer finds at screen point (sx, sy), topmost first: as `pick_all`, but
+    /// clicked through what's flagged so (fire fields and globes, webs, lava: DLITEM.C is_target),
+    /// for looking, using, dragging, dropping, aiming and targeting spells.
+    pub fn targets(&mut self, gd: &GameData, world: &mut World, sx: i32, sy: i32, opts: DrawOpts) -> Vec<ObjId> {
+        let mut v = self.pick_all(gd, world, sx, sy, true, opts);
+        v.retain(|&id| world.get(id).is_some_and(|it| gd.typeflags.get(it.shape).flags & flag::IGNORE == 0));
+        v
+    }
+
+    /// The topmost of `targets`.
+    pub fn target(&mut self, gd: &GameData, world: &mut World, sx: i32, sy: i32, opts: DrawOpts) -> Option<ObjId> {
+        self.targets(gd, world, sx, sy, opts).into_iter().next()
+    }
 }

@@ -158,6 +158,7 @@ impl App {
         let cam = self.view_origin();
         let mut canvas = Canvas::new(&mut self.buf, bw, bh);
         self.painter.draw(&self.game.data, &mut self.game.world, &mut self.cache, cam, &mut canvas, self.view.opts);
+        crate::cheats::draw_outlines(&self.cheat, &self.game.world, &mut canvas, cam, world_ss);
         // Where the carried thing would go: its outline (drawn see-through, as the original
         // draws its copy flagged unseen: DLITEM.C).
         if let (Some(controls::Ghost::Map(at)), Some(it)) =

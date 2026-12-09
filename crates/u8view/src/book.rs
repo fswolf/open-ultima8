@@ -165,6 +165,7 @@ impl App {
         self.pad.stop();
         (self.press, self.pan, self.left, self.right, self.dragging, self.step_until) =
             (None, None, false, false, false, None);
+        (self.right_jumped, self.right_wait, self.face) = (false, None, None);
         self.dirty = true;
     }
 
@@ -186,7 +187,10 @@ impl App {
 
     pub(super) fn close_settings(&mut self) {
         let Some(p) = self.panel.take() else { return };
-        self.panel_tab = p.tab;
+        match p.kind {
+            panel::Kind::Settings => self.panel_tab = p.tab,
+            panel::Kind::Cheats => self.cheat.tab = p.tab,
+        }
         if p.from_menu {
             self.open_menu(menu::Page::Main);
         }
@@ -197,8 +201,10 @@ impl App {
     pub(super) fn panel_out(&mut self, out: Option<panel::Out>) {
         match out {
             Some(panel::Out::Close) => self.close_settings(),
-            Some(panel::Out::Change(s, d, wrap)) => self.change_setting(s, d, wrap),
-            None => {}
+            Some(panel::Out::Change(panel::Row::Set(s), d, wrap)) => self.change_setting(s, d, wrap),
+            Some(panel::Out::Change(panel::Row::Cheat(c), d, wrap)) => self.change_cheat(c, d, wrap),
+            Some(panel::Out::Type(panel::Row::Cheat(c), digit)) => self.type_cheat(c, digit),
+            Some(panel::Out::Type(panel::Row::Set(_), _)) | None => {}
         }
         self.refresh_panel();
         self.dirty = true;
@@ -206,11 +212,18 @@ impl App {
 
     /// The panel's rows for its tab, with their values now.
     pub(super) fn refresh_panel(&mut self) {
-        let Some(tab) = self.panel.as_ref().map(|p| p.tab) else { return };
-        let rows = panel::ON_TAB
-            .get(tab)
-            .map(|t| t.iter().filter_map(|&s| self.setting_row(s).map(|(l, v)| (s, l.to_string(), v))).collect())
-            .unwrap_or_default();
+        let Some((kind, tab)) = self.panel.as_ref().map(|p| (p.kind, p.tab)) else { return };
+        let rows = match kind {
+            panel::Kind::Cheats => self.cheat_rows(tab),
+            panel::Kind::Settings => panel::ON_TAB
+                .get(tab)
+                .map(|t| {
+                    t.iter()
+                        .filter_map(|&s| self.setting_row(s).map(|(l, v)| (panel::Row::Set(s), l.to_string(), v)))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
         if let Some(p) = &mut self.panel {
             p.rows = rows;
         }
@@ -373,7 +386,15 @@ impl App {
             Cheats => {
                 self.cheats = !self.cheats;
                 self.apply_game_options();
-                self.notice(if self.cheats { "Cheats on: click the Avatar." } else { "Cheats off." });
+                if !self.cheats {
+                    self.game.hackmover = false;
+                    self.cheat.off();
+                }
+                self.notice(if self.cheats {
+                    "Cheats on: click the Avatar, or press ` for more."
+                } else {
+                    "Cheats off."
+                });
             }
             Restored => {
                 self.restored = !self.restored;

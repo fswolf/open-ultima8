@@ -38,6 +38,19 @@ impl Game {
         s.vm.call_event(&s.usecode, class, ev, id, args)
     }
 
+    /// Run `id`'s handler for `ev` at once, as far as it goes before it waits.
+    fn event_now(&mut self, id: ObjId, ev: usize) {
+        let Some(pid) = self.start_event(id, ev, &[]) else { return };
+        let Some(s) = &mut self.scripts else { return };
+        let mut host = WorldHost {
+            world: &mut self.world,
+            data: &self.data,
+            stats: &mut self.stats,
+            others: Some(&mut self.visited),
+        };
+        s.vm.run_now(pid, &s.usecode, &mut host);
+    }
+
     /// Call usecode intrinsic `num` with raw argument bytes (see [`Vm::call_intrinsic`]); what it
     /// asks of the game is carried out on the next update.
     pub fn call_intrinsic(&mut self, num: u16, args: &[u8]) -> u32 {
@@ -111,6 +124,14 @@ impl Game {
                 Request::Teleported { id, by, .. } => self.redraw_sleepers(id, by),
                 Request::Fetch { id, at, pid } => {
                     self.fetch(id, at);
+                    // (Into the fast area, its event runs now, before the script goes on, as a
+                    // teleport within the map does: Beren called from his own map is told to
+                    // stop his routine straight after, and the walk to his post goes with it.)
+                    let alive = self.stats.get(id).is_none_or(|s| !s.dead);
+                    if self.world.get(id).is_some() && self.world.in_fast_area(at.0, at.1) && alive {
+                        self.world.set_fast(id, true);
+                        self.event_now(id, event::ENTER_FAST_AREA);
+                    }
                     done.push(pid);
                 }
                 Request::Hurl { id, v, gravity, pid } => self.hurl(id, v, gravity, Some(pid)),
