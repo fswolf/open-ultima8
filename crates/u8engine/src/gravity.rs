@@ -31,6 +31,8 @@ pub(crate) struct Flight {
     pids: Vec<Pid>,
     /// Sliding off something (climbing Classic): a wall turns it right back, not at half speed.
     sliding: bool,
+    /// Ticks in a row it was stopped sideways where it was, not moving at all.
+    stalled: u8,
 }
 
 impl Game {
@@ -55,6 +57,7 @@ impl Game {
                     top: it.z,
                     pids: pid.into_iter().collect(),
                     sliding: false,
+                    stalled: 0,
                 });
             }
         }
@@ -158,7 +161,15 @@ impl Game {
                 f.top = z; // touched down, bouncing on
                 return true;
             }
-            // A wall (or a ceiling): back off at half speed (sliding: at full, GRAVITY.C).
+            // A wall (or a ceiling): back off at half speed (sliding: at full, GRAVITY.C). Wedged
+            // between two, sliding, that rule alone turns it right back from each in turn for
+            // good, never moving and never down: it drops down between them instead.
+            let still = self.world.get(f.id).is_some_and(|n| (n.x, n.y, n.z) == (it.x, it.y, it.z));
+            f.stalled = if still && f.sliding { f.stalled + 1 } else { 0 };
+            if f.stalled >= 2 {
+                (f.v.0, f.v.1) = (0, 0);
+                return true;
+            }
             let back = if f.sliding { 1 } else { 2 };
             if dirs & 1 != 0 {
                 f.v.0 = -f.v.0 / back;

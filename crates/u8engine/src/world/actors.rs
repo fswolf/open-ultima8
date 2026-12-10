@@ -20,16 +20,23 @@ pub(super) struct Acting {
     pub(super) backwards: bool,
     /// A two-step action (walking): finishing it switches which step comes next.
     pub(super) two_step: bool,
-    /// How `id` looked before the first frame, until a tick has passed: the original shows an
-    /// action's first frame on its first run, so one stopped at once never showed.
-    pub(super) before: Option<Item>,
-    /// What to play when this ends (action, facing).
-    pub(super) then: Option<(usize, usize)>,
+    /// How `id` looked before the first frame, and where that frame left it, until a tick has
+    /// passed: the original shows an action's first frame on its first run, so one stopped at
+    /// once never showed.
+    pub(super) before: Option<(Item, (i32, i32, i32))>,
+    /// What to play when this ends, in turn (see [`Next`]).
+    pub(super) then: Vec<Next>,
     /// An unstoppable action that ran into something: it plays on without moving.
     pub(super) stuck: bool,
-    /// The script's process waiting on it (doAnim's), ended with it if it fails.
+    /// The script's process waiting on it (doAnim's), ended with it if it fails; and if
+    /// `ends`, when it ends too (one queued: no timer stands in for it).
     pub(super) proc: crate::usecode::Pid,
+    pub(super) ends: bool,
 }
+
+/// An action queued to play (NPC.C doAnim): action, facing (8: the way it faces when it
+/// starts) and the script's process waiting on it (0: none).
+pub(crate) type Next = (usize, usize, crate::usecode::Pid);
 
 /// An action, a facing and a frame of it.
 type Frame = (usize, usize, usize);
@@ -184,7 +191,7 @@ impl World {
             frames.truncate(steps);
         }
         crate::avatar::anim_frame(gd, it.shape, action, dir, *frames.first()?)?;
-        self.acting.retain(|a| a.id != id);
+        self.drop_acting(id);
         // (Its first frame too must fit, or it fails before anything shows: he only turns.)
         let to = self.frame_to(gd, id, action, dir, frames[0]);
         if id == AVATAR {
@@ -192,11 +199,12 @@ impl World {
         }
         if to.is_err() && a.flags & UNSTOPPABLE == 0 {
             self.last_dir.insert(id, dir);
-            self.fail(gd, id, (action, dir, frames[0]), None, 0);
+            self.fail(gd, id, (action, dir, frames[0]), vec![], 0);
             return Some(0);
         }
         self.show_frame(gd, id, action, dir, frames[0], to.ok().flatten());
         self.check_support(gd, id, (action, dir, frames[0]), (it.x, it.y, it.z));
+        let before = before.zip(self.get(id).map(|i| (i.x, i.y, i.z)));
         let (per, two_step) = (per_frame(a), a.flags & TWO_STEP != 0 && !cut);
         let ticks = frames.len() as u32 * per;
         self.acting.push(Acting {
@@ -210,9 +218,10 @@ impl World {
             backwards: false,
             two_step,
             before,
-            then: None,
+            then: vec![],
             stuck: to.is_err(),
             proc: 0,
+            ends: false,
         });
         self.last_anim.insert(id, action);
         self.last_dir.insert(id, dir);
@@ -315,7 +324,7 @@ impl World {
         it.frame = frame;
         it.flags = if flip { it.flags | item_flag::FLIPPED } else { it.flags & !item_flag::FLIPPED };
         self.set(gd, id, it);
-        self.acting.retain(|a| a.id != id);
+        self.drop_acting(id);
         let frames = (0..len).rev().collect();
         self.acting.push(Acting {
             id,
@@ -327,10 +336,11 @@ impl World {
             per,
             backwards: true,
             two_step: false,
-            before,
-            then: None,
+            before: before.map(|b| (b, (b.x, b.y, b.z))),
+            then: vec![],
             stuck: false,
             proc: 0,
+            ends: false,
         });
         self.last_anim.insert(id, as_action);
         Some(len as u32 * per)
@@ -442,17 +452,17 @@ impl World {
         gd: &GameData,
         id: ObjId,
         (action, dir, step): Frame,
-        then: Option<(usize, usize)>,
+        then: Vec<Next>,
         proc: crate::usecode::Pid,
     ) {
-        let Some(it) = self.get(id) else { return };
+        if proc != 0 {
+            self.ended.push(proc);
+        }
+        let Some(it) = self.get(id) else { return self.ended.extend(procs(&then)) };
         self.last_anim.insert(id, FAILED);
         *self.fails.entry(id).or_default() += 1;
-        if proc != 0 {
-            self.failed.push(proc);
-        }
         if self.note_destroys(gd, id, action) {
-            return;
+            return self.ended.extend(procs(&then));
         }
         let a = gd.anims.get(it.shape, action);
         let hangs = a.is_some_and(|a| a.flags & HANGING != 0);
@@ -465,10 +475,10 @@ impl World {
             true => COMBAT_STAND,
             false => STAND,
         };
-        match then {
-            Some((action, dir)) => self.play(gd, id, action, dir),
-            None if action != stand => self.play(gd, id, stand, dir),
-            None => None,
+        match then.is_empty() {
+            false => self.play_next(gd, id, then),
+            true if action != stand => _ = self.play(gd, id, stand, dir),
+            true => {}
         };
     }
 
@@ -530,7 +540,7 @@ impl World {
 
     /// Is `id` playing an animation?
     pub fn is_acting(&self, id: ObjId) -> bool {
-        self.acting.iter().any(|a| a.id == id)
+        self.acting.iter().any(|a| a.id == id) || self.starting.iter().any(|s| s.0 == id)
     }
 
     /// The action, facing and frame `id` is on, if it's playing one.
@@ -560,13 +570,19 @@ impl World {
                 if a.two_step && !self.first_step.remove(&a.id) {
                     self.first_step.insert(a.id); // (the other foot next time)
                 }
-                if let Some((action, dir)) = a.then {
-                    next.push((a.id, action, dir));
+                if a.ends {
+                    self.ended.push(a.proc);
+                }
+                if !a.then.is_empty() {
+                    next.push((a.id, std::mem::take(&mut a.then)));
                 }
                 self.note_destroys(gd, a.id, a.action);
                 return false;
             }
-            let Some(mut it) = self.get(a.id) else { return false };
+            let Some(mut it) = self.get(a.id) else {
+                self.ended.extend(procs(&a.then).chain(a.ends.then_some(a.proc)));
+                return false;
+            };
             let frame_no = a.frames[a.step];
             if a.backwards {
                 if let Some((frame, flip)) = crate::avatar::anim_frame(gd, it.shape, a.action, a.dir, frame_no) {
@@ -582,7 +598,7 @@ impl World {
             };
             let unstoppable = gd.anims.get(it.shape, a.action).is_some_and(|x| x.flags & UNSTOPPABLE != 0);
             if to.is_err() && !unstoppable {
-                self.fail(gd, a.id, (a.action, a.dir, frame_no), a.then, a.proc);
+                self.fail(gd, a.id, (a.action, a.dir, frame_no), std::mem::take(&mut a.then), a.proc);
                 return false;
             }
             a.stuck |= to.is_err();
@@ -590,28 +606,86 @@ impl World {
             self.check_support(gd, a.id, (a.action, a.dir, frame_no), (it.x, it.y, it.z));
             true
         });
-        for (id, action, dir) in next {
-            self.play(gd, id, action, dir);
+        for (id, then) in next.into_iter().chain(std::mem::take(&mut self.starting)) {
+            self.play_next(gd, id, then);
         }
         playing.append(&mut self.acting); // any started meanwhile (or next)
         self.acting = playing;
         std::mem::take(&mut self.aloft)
     }
 
-    /// When what `id` is acting out ends, play `action` facing `dir`.
+    /// When what `id` is acting out ends, play `action` facing `dir` (instead of what was queued).
     pub fn then_play(&mut self, id: ObjId, action: usize, dir: usize) {
         if let Some(a) = self.acting.iter_mut().find(|a| a.id == id) {
-            a.then = Some((action, dir));
+            self.ended.extend(procs(&a.then));
+            a.then = vec![(action, dir, 0)];
         }
+    }
+
+    /// Queue `action` facing `dir` (8: the way it faces when it starts) after whatever `id` is
+    /// acting out and was queued, or play it now (NPC.C doAnim, ANIMPRIM.C initialize); `proc`
+    /// (not 0) ends when it does, or as it's passed over.
+    pub fn queue(&mut self, id: ObjId, action: usize, dir: usize, proc: crate::usecode::Pid) {
+        match self.acting.iter_mut().find(|a| a.id == id) {
+            Some(a) => a.then.push((action, dir, proc)),
+            None => match self.starting.iter_mut().find(|s| s.0 == id) {
+                Some(s) => s.1.push((action, dir, proc)),
+                None => self.starting.push((id, vec![(action, dir, proc)])),
+            },
+        }
+    }
+
+    /// How many actions `id` is acting out or has queued.
+    pub fn queued(&self, id: ObjId) -> usize {
+        let starting = self.starting.iter().find(|s| s.0 == id).map_or(0, |s| s.1.len());
+        starting + self.acting.iter().find(|a| a.id == id).map_or(0, |a| 1 + a.then.len())
+    }
+
+    /// Play the first of `then` that goes, the rest queued after it (one its shape hasn't, or
+    /// whose first frame won't go, is passed over).
+    fn play_next(&mut self, gd: &GameData, id: ObjId, then: Vec<Next>) {
+        for (i, &(action, dir, proc)) in then.iter().enumerate() {
+            let dir = if dir < 8 { dir } else { self.facing(gd, id).unwrap_or(0) };
+            if self.play(gd, id, action, dir).is_some_and(|t| t > 0) {
+                if let Some(a) = self.acting.iter_mut().find(|a| a.id == id) {
+                    (a.then, a.proc, a.ends) = (then[i + 1..].to_vec(), proc, proc != 0);
+                }
+                return;
+            }
+            if proc != 0 {
+                self.ended.push(proc);
+            }
+        }
+    }
+
+    /// `id`'s action (if any) is replaced: those waiting on it, or on what was queued, end.
+    pub(super) fn drop_acting(&mut self, id: ObjId) {
+        if let Some(i) = self.starting.iter().position(|s| s.0 == id) {
+            let s = self.starting.remove(i);
+            self.ended.extend(procs(&s.1));
+        }
+        let Some(i) = self.acting.iter().position(|a| a.id == id) else { return };
+        let a = self.acting.remove(i);
+        self.ended.extend(procs(&a.then).chain(a.ends.then_some(a.proc)));
     }
 
     /// Stop what `id` is acting out (the scripts' resetRef of its animations), where it is; one
     /// begun this tick is undone, never having shown.
     pub fn stop_acting(&mut self, gd: &GameData, id: ObjId) {
+        if let Some(i) = self.starting.iter().position(|s| s.0 == id) {
+            let s = self.starting.remove(i);
+            self.ended.extend(procs(&s.1));
+        }
         let Some(i) = self.acting.iter().position(|a| a.id == id) else { return };
         let a = self.acting.remove(i);
+        self.ended.extend(procs(&a.then).chain(a.ends.then_some(a.proc)));
         self.note_destroys(gd, id, a.action); // (stopped, as ended: ANIMPRIM.C fail)
-        if let Some(it) = a.before.filter(|_| self.get(id).is_some()) {
+                                              // (Moved since by something else, a script's teleport: only how it looked.)
+        if let (Some((was, at)), Some(now)) = (a.before, self.get(id)) {
+            let it = match (now.x, now.y, now.z) == at {
+                true => was,
+                false => Item { frame: was.frame, flags: was.flags, ..now },
+            };
             self.set(gd, id, it);
         }
     }
@@ -643,4 +717,9 @@ impl World {
             self.touch(i);
         }
     }
+}
+
+/// The script processes waiting on queued actions.
+fn procs(then: &[Next]) -> impl Iterator<Item = crate::usecode::Pid> + '_ {
+    then.iter().map(|q| q.2).filter(|&p| p != 0)
 }

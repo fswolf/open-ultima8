@@ -1,7 +1,8 @@
 //! People in combat stance fighting on their own (everyone but the Avatar), after ScummVM's
 //! reading of the original's CombatProcess: go after the quarry a blow or a script named, else
-//! the nearest enemy (by alignment) about; close in, turn to face it, swing when it's within the
-//! attack's reach, and get one's breath back (longer the clumsier) before the next swing.
+//! the nearest enemy (by alignment) about; close in (the original's pathfinder, at most 12 steps a
+//! go, a fidget between: COMBATBR.C), turn to face it, swing when it's within the attack's reach,
+//! and get one's breath back (longer the clumsier) before the next swing.
 //! Changelings follow the original's own brain (COMBATBR.C): they hide as a tree when the Avatar
 //! is far, and take the Avatar's shape to fight.
 use crate::avatar::facing;
@@ -15,16 +16,12 @@ use u8data::anim::action;
 
 /// How far round a ghost its skulls count against swinging from afar (COMBATBR.C).
 const GHOST_SKULLS: i32 = 1024;
-/// How near (beyond touching) a fighter closing in walks to its quarry.
-const CLOSE: i32 = 16;
+/// The most steps a fighter's walk at its quarry takes before it thinks again.
+const CLOSE_STEPS: u32 = 12;
 /// How far (world units, either axis) someone in combat looks for an enemy.
 const SEEK: i32 = 768;
 /// Nobody to fight: look again after this many ticks.
 const IDLE_TICKS: u32 = 30;
-/// Closing in: plan the route again this often (the quarry moves).
-const REPLAN_TICKS: u32 = 15;
-/// A walk that got nowhere: wait this long before the next.
-const STUCK_TICKS: u32 = 10;
 /// Dexterity at which there's no pause between swings; each point below adds this many ticks.
 const DEX_QUICK: i32 = 25;
 const PAUSE_PER_DEX: i32 = 3;
@@ -52,7 +49,6 @@ pub(crate) struct Fighter {
     dir: Option<usize>,
     wait: u32,
     walk: Option<Walk>,
-    walked: u32,
     swinging: bool,
     struck: bool,
     /// The wait is the pause after a blow, which runs during it.
@@ -173,6 +169,9 @@ impl Game {
             }
             return;
         }
+        if self.world.is_acting(id) {
+            return; // (what's queued starts next tick)
+        }
         if std::mem::take(&mut f.swinging) {
             if let Some(d) = f.dir {
                 self.stance(id, d); // weapon back up
@@ -189,16 +188,29 @@ impl Game {
             self.wander(id, f, true); // (no one to fight: COMBATBR.C process)
             return;
         };
+        // On its way: the walk goes on till it ends; then, with the quarry still out of reach, a
+        // fidget (not fire skulls), and the brain thinks again (COMBATBR.C interruptHandler).
+        if let Some(w) = f.walk.as_mut() {
+            let done = w.step(&self.data, &mut self.world);
+            f.dir = Some(w.dir());
+            if done.is_some() {
+                f.walk = None;
+                let (shape, want) = (self.world.get(id).map_or(0, |it| it.shape), self.dir_to(id, t));
+                if shape != crate::monsters::SKULL && !self.in_reach(id, want, t) {
+                    self.wander(id, f, false);
+                }
+            }
+            return;
+        }
         // A kind given to it fidgets one turn in ten (COMBATBR.C process: a turn is a swing, or
-        // a whole walk up to its quarry, not each step of it).
+        // a whole walk at its quarry, not each step of it).
         let shape = self.world.get(id).map_or(0, |it| it.shape);
-        if f.walk.is_none() && crate::monsters::FIDGETY.contains(&shape) && self.world.roll(10) == 0 {
+        if crate::monsters::get(shape).is_some_and(|m| m.fidgets) && self.world.roll(10) == 0 {
             self.wander(id, f, false);
             return;
         }
         let want = self.dir_to(id, t);
         if self.in_reach(id, want, t) {
-            f.walk = None;
             match f.dir {
                 Some(d) if d == want => {
                     if self.world.play(&self.data, id, action::ATTACK, want).is_some() {
@@ -226,29 +238,13 @@ impl Game {
         // only struck when in reach, else the fighter wanders.
         let unseen = self.world.get(t).is_some_and(|it| it.flags & item_flag::INVISIBLE != 0);
         if unseen && shape != crate::monsters::GHOST && shape != crate::monsters::SKULL {
-            f.walk = None;
             self.wander(id, f, true);
             return;
         }
-        // Close in, planning again as the quarry moves.
-        f.walked += 1;
-        if f.walk.is_none() || f.walked >= REPLAN_TICKS {
-            let Some(to) = self.world.get(t).map(|it| (it.x, it.y, it.z)) else { return };
-            // (Up to it, not onto its spot: big people's anchors can't come within a walk's
-            // slack of each other, and a goal out of reach is no route at all.)
-            let size = |i| {
-                self.world.index(i).map(|e| self.world.entry(e).bounds()).map_or(0, |b| (b.x1 - b.x0).max(b.y1 - b.y0))
-            };
-            let range = size(id).max(size(t)) - crate::npc::SLACK + CLOSE;
-            (f.walk, f.walked) = (Some(Walk::new(0, id, to, range)), 0);
-        }
-        let Some(w) = f.walk.as_mut() else { return };
-        let done = w.step(&self.data, &mut self.world);
-        f.dir = Some(w.dir());
-        if done.is_some() {
-            f.walk = None;
-            f.wait = STUCK_TICKS;
-        }
+        // Out of reach: a walk of at most 12 steps at it, by the original's pathfinder (COMBATBR.C
+        // gotoTarget): never a planned way round, and no rest between walks.
+        let Some(to) = self.world.get(t).map(|it| (it.x, it.y, it.z)) else { return };
+        f.walk = Some(Walk::to(&self.data, &self.world, 0, id, to, Some(t)).capped(CLOSE_STEPS));
     }
 
     /// A changeling's turn to think (COMBATBR.C CombatBrain::process, with nothing playing). True
@@ -291,7 +287,7 @@ impl Game {
             return true;
         }
         let held = self.held_target(id).is_some();
-        if held && me.shape == CHANGELING && f.walk.is_some() && f.walked + 1 < REPLAN_TICKS {
+        if held && me.shape == CHANGELING && f.walk.is_some() {
             return false; // (still on its way: the original thinks when a walk ends)
         }
         if held && (me.shape != CHANGELING || self.world.roll(8) != 0 && !far) {
@@ -331,8 +327,9 @@ impl Game {
             return;
         }
         let a = if fidgets[0] && (!fidgets[1] || self.world.roll(2) == 0) { FIDGET } else { FIDGET + 1 };
-        let dir = f.dir.unwrap_or_else(|| self.world.facing(&self.data, id).unwrap_or(0));
-        self.world.play(&self.data, id, a, dir);
+        if self.world.queued(id) <= 5 {
+            self.world.queue(id, a, 8, 0); // (after a walk's last turn: the way it faces then)
+        }
     }
 
     /// `id` takes `shape`, first frame, facing north (the original's setType and TypeChanger).

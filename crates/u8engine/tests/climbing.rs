@@ -305,3 +305,24 @@ fn hanging_over_a_floor_pulls_up() {
     let top = (0..60).map(|_| (tick(&mut g, Input::default()), here(&g).2).1).max();
     assert_eq!(top, Some(128), "up on top");
 }
+
+/// Climbing Classic, sliding off the top of a cabbage patch (map 7) into the gap between it and
+/// the next, the width of his footprint: turned right back from each in turn (GRAVITY.C) he
+/// never moved again, standing in the air, his moves ignored as he was still falling. Now he
+/// drops down between them, onto the ground.
+#[test]
+#[ignore]
+fn wedged_while_sliding_he_drops() {
+    let Some(mut g) = put(true, 7, (11391, 20872, 18), 0) else { return };
+    g.hurl(AVATAR, (0, 0, 0), 2, None);
+    for _ in 0..150 {
+        tick(&mut g, Input::default());
+    }
+    let p = here(&g);
+    assert_eq!((p, g.world.floor_under(AVATAR)), ((11455, 20808, 8), Some(8)), "down on the ground");
+    tick(&mut g, Input { dir: Some(4), ..Input::default() });
+    for _ in 0..30 {
+        tick(&mut g, Input { dir: Some(4), ..Input::default() });
+    }
+    assert_ne!(here(&g), p, "and walks away");
+}

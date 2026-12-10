@@ -162,7 +162,7 @@ fn people_fight_back() {
         let (a, b) = (g.world.get(AVATAR).unwrap(), g.world.get(51).unwrap());
         (a.x - b.x).abs().max((a.y - b.y).abs())
     };
-    let from = d51(&g);
+    let (from, was) = (d51(&g), g.world.get(guard).map(|it| (it.x, it.y)));
     let hp = g.stats.get(AVATAR).unwrap().hp;
     for _ in 0..40 {
         tick(&mut g, 0.5);
@@ -170,7 +170,12 @@ fn people_fight_back() {
             break;
         }
     }
-    assert!(far(&g) < start, "closed in ({} from {start})", far(&g));
+    // (Guard 50, the wall between them, goes off along it: the original's pathfinder plans no
+    // way round, COMBATBR.C gotoTarget. He keeps after the Avatar.)
+    assert!(
+        g.world.get(guard).map(|it| (it.x, it.y)) != was && g.world.target(guard).now == AVATAR,
+        "50 goes after it"
+    );
     assert!(d51(&g) < from, "NPC 51 closed in too ({} from {from})", d51(&g));
     let left = g.stats.get(AVATAR).unwrap().hp;
     assert!(left < hp, "a guard's blade gets through armour class 7 ({left} of {hp})");
@@ -678,7 +683,9 @@ fn drowning_leaves_the_view_over_the_water() {
 }
 
 /// Guards give chase round the castle: struck from the open ground south of the archway (slot
-/// 2), with the Avatar running off south, east or west, guards 50 and 51 follow and close in.
+/// 2), with the Avatar running off south, east or west, guards 50 and 51 catch it, or stay after
+/// it and keep moving (the original's pathfinder: walks of 12 steps at it, no planned way round,
+/// so walls can keep them from closing in).
 #[test]
 #[ignore]
 fn guards_give_chase() {
@@ -703,19 +710,23 @@ fn guards_give_chase() {
         tick(&mut g, Input::default(), 30);
         tick(&mut g, Input { dir: Some(dir), run: true, ..Input::default() }, 90); // (staying in the fast area)
         tick(&mut g, Input::default(), 900);
-        let a = g.world.get(AVATAR).unwrap();
+        // Caught (killed, or up to it), or still after it and on the move.
+        let near = |g: &Game, guard| {
+            let (a, it) = (g.world.get(AVATAR).unwrap(), g.world.get(guard).unwrap());
+            (it.x - a.x).abs().max((it.y - a.y).abs())
+        };
+        if g.avatar_dead() {
+            assert!([50, 51].iter().any(|&guard| near(&g, guard) < 320), "running {dir}: killed by a guard by it");
+            continue;
+        }
         for guard in [50, 51] {
+            let was = g.world.get(guard).map(|it| (it.x, it.y));
+            tick(&mut g, Input::default(), 300);
             let it = g.world.get(guard).unwrap();
-            let d = (it.x - a.x).abs().max((it.y - a.y).abs());
-            assert!(
-                g.world.in_combat(guard) && d < 320,
-                "running {dir}: guard {guard} {d} away, at ({}, {}), avatar ({}, {}), target {:?}",
-                it.x,
-                it.y,
-                a.x,
-                a.y,
-                g.world.target(guard)
-            );
+            let after = g.avatar_dead() || g.world.in_combat(guard) && g.world.target(guard).now == AVATAR;
+            // (Out of the fast area nobody moves, as the original's.)
+            let on = Some((it.x, it.y)) != was || near(&g, guard) < 320 || !g.world.is_fast(guard);
+            assert!(after && on, "running {dir}: guard {guard} {} away and still", near(&g, guard));
         }
     }
 }
@@ -898,6 +909,7 @@ fn a_ghost_sends_skulls_that_burst() {
         ..Item::default()
     };
     let ghost = spots.into_iter().find_map(|d| g.hatch_monster(egg(d))).expect("a ghost");
+    let home = g.world.get(ghost).unwrap();
     let skulls = |g: &Game| {
         let alive = |s: u16| !g.stats.get(s).is_some_and(|x| x.dead) && !g.world.is_void(s);
         g.world
@@ -936,8 +948,14 @@ fn a_ghost_sends_skulls_that_burst() {
     assert!(g.world.is_void(s), "it came to him and burst");
     assert!(flown <= 12 * ticks, "flown {flown} in {ticks} ticks");
     // Left to itself it sends more (from afar one swing in ten, while fewer than three are
-    // about); swinging over and over, never more than six about.
-    assert!(run(&mut g, 30 * 30).unwrap() > 0, "the ghost sent skulls itself");
+    // about: each try put back where it was hatched, so it has to come at him again; close by,
+    // floating over him, its swings can't go down to him and fail); swinging over and over,
+    // never more than six about.
+    let sent = (0..10).any(|_| {
+        g.world.set(&g.data, ghost, home);
+        run(&mut g, 10 * 30).unwrap() > 0
+    });
+    assert!(sent, "the ghost sent skulls itself");
     let mut most = 0;
     for _ in 0..12 {
         g.world.play(&g.data, ghost, action::ATTACK, 6).expect("the ghost swings");
@@ -1231,4 +1249,196 @@ fn in_combat_he_turns_over_a_few_frames() {
     let d = (from + 1) % 8;
     assert!(swung(&mut g, d), "one way round, a swing");
     assert_eq!(g.avatar.as_ref().unwrap().dir, d);
+}
+
+/// A ghoul penned in by a ring of barrels, its quarry (the Avatar) outside: it never stops moving
+/// (COMBATBR.C gotoTarget: walks of at most 12 steps by the original's pathfinder, a fidget
+/// between), as measured in DOS (claude/out-of-reach.md); with no barrels it comes and fights.
+#[test]
+#[ignore]
+fn a_penned_ghoul_keeps_moving() {
+    for penned in [true, false] {
+        let Some(mut g) = game(40) else { return };
+        g.put_avatar(5, (4900, 11800, 48));
+        let egg = g.world.objects().find_map(|i| g.world.get(i).filter(|it| (it.x, it.y, it.z) == (4415, 11999, 48)));
+        let egg = egg.expect("the ghoul's egg");
+        assert_eq!(egg.quality & 0x7ff, 142, "a ghoul");
+        if penned {
+            for k in 0..=10 {
+                for (x, y) in
+                    [(4079 + 64 * k, 11663), (4079 + 64 * k, 12303), (4079, 11663 + 64 * k), (4719, 11663 + 64 * k)]
+                {
+                    if g.world.objects().any(|i| g.world.get(i).is_some_and(|it| (it.x, it.y, it.shape) == (x, y, 115)))
+                    {
+                        continue;
+                    }
+                    g.world.add(&g.data, u8data::map::Item { shape: 115, x, y, z: 48, ..Default::default() }, true);
+                }
+            }
+        }
+        let ghoul = g.hatch_monster(egg).expect("hatched");
+        let at = |g: &Game| g.world.get(ghoul).map(|it| (it.x, it.y)).unwrap();
+        let (start, hp) = (at(&g), g.stats.get(AVATAR).unwrap().hp);
+        let (mut still, mut longest, mut first_move, mut last) = (0, 0, None, start);
+        let (mut lo, mut hi, mut way, mut legs) = (start, start, (0, 0), vec![]);
+        for t in 0..70 * 30 {
+            g.update(1.0 / 30.0, &Input::default());
+            answer(&mut g);
+            let p = at(&g);
+            if p == last {
+                still += 1;
+                longest = longest.max(still);
+            } else {
+                let w = ((p.0 - last.0).signum(), (p.1 - last.1).signum());
+                if w != way {
+                    way = w;
+                    legs.push(t);
+                }
+                (still, last) = (0, p);
+                first_move.get_or_insert(t);
+            }
+            (lo, hi) = ((lo.0.min(p.0), lo.1.min(p.1)), (hi.0.max(p.0), hi.1.max(p.1)));
+            if penned {
+                assert!((4079..4719).contains(&p.0) && (11663..12303).contains(&p.1), "out of the ring at {p:?}");
+            }
+        }
+        if penned {
+            assert!(first_move.is_some_and(|t| t < 5 * 30), "sets off: {first_move:?}");
+            assert!(longest < 10 * 30, "never still 10 s: {longest} ticks");
+            // (DOS's own 70 s went over 480 across and 280 down: x 4167 to 4647, y 11727 to 12007.)
+            assert!(hi.0 - lo.0 >= 300 && hi.1 - lo.1 >= 250, "goes about: {lo:?} to {hi:?}");
+            // Round its small squares one advance a leg, turning to each (two ways round, in
+            // combat stance) first: DOS's legs start 2.1 to 2.3 s apart.
+            let gaps: Vec<_> = legs.windows(2).skip(2).take(8).map(|w| w[1] - w[0]).collect();
+            assert!(gaps.iter().all(|g| (60..=72).contains(g)), "a leg every 2.2 s: {gaps:?} ticks");
+        } else {
+            let a = g.world.get(AVATAR).unwrap();
+            let p = at(&g);
+            let hurt = g.stats.get(AVATAR).unwrap().hp < hp;
+            assert!(hurt || (p.0 - a.x).abs().max((p.1 - a.y).abs()) < 160, "came and fought: at {p:?}, hp {hp}");
+        }
+    }
+}
+
+/// Malchir (NPC 27, map 14) as the original has him: no monster record (MONDATA.C), so his
+/// numbers are his NPC record's, and no armour or defence (NPC.C getArmorClass, ITEM.C).
+fn malchir() -> Option<Game> {
+    let mut g = game(40)?;
+    g.put_avatar(14, (0, 0, 0));
+    let m = g.world.get(27)?;
+    let at = (1..8).map(|k| (m.x + 64 * k, m.y, m.z)).find(|&p| g.world.fits(&g.data, AVATAR, p))?;
+    g.put_avatar(14, at);
+    Some(g)
+}
+
+/// T2, T3: his own numbers (40 hit points, dexterity 22), no record; the Avatar's fists (STR 15)
+/// take 1 to 8 a landed blow with nothing off for armour, and every blow that hurts staggers him.
+#[test]
+#[ignore]
+fn malchir_has_no_record_and_staggers() {
+    use u8data::anim::action;
+    let Some(mut g) = malchir() else { return };
+    assert!(u8engine::monsters::get(187).is_none());
+    let s = g.stats.get(27).unwrap();
+    assert_eq!((s.hp, s.dex, s.str), (40, 22, 20));
+    g.stats.get_mut(AVATAR).unwrap().str = 15;
+    if let Some(w) = u8engine::equip::worn(&g.data, &g.world, AVATAR, u8engine::equip::Slot::Weapon) {
+        g.world.destroy(&g.data, w); // (fists)
+    }
+    let mut took = vec![];
+    for _ in 0..300 {
+        g.stats.get_mut(27).unwrap().hp = 40;
+        g.stats.get_mut(AVATAR).unwrap().str = 15; // (his blows build it)
+        g.receive_hit(27, AVATAR, 0, 0, 0);
+        let lost = 40 - g.stats.get(27).unwrap().hp;
+        if lost > 0 {
+            took.push(lost);
+            assert_eq!(g.world.acting(27).map(|a| a.0), Some(action::STUMBLE), "staggers when hurt");
+        }
+        for _ in 0..20 {
+            g.update(1.0 / 30.0, &Input::default());
+        }
+    }
+    assert!(took.iter().all(|&d| (1..=8).contains(&d)) && took.contains(&8), "{took:?}");
+}
+
+/// T6: a person with no record (Orlok, shape 403) lands 1 a blow on the Avatar, always (NPC.C
+/// getDamageAmount).
+#[test]
+#[ignore]
+fn one_with_no_record_strikes_for_one() {
+    let Some(mut g) = game(40) else { return };
+    g.put_avatar(39, (16095, 12575, 48));
+    assert!(u8engine::monsters::get(g.world.get(10).unwrap().shape).is_none());
+    let mut landed = 0;
+    for _ in 0..200 {
+        g.stats.get_mut(AVATAR).unwrap().hp = 30;
+        g.receive_hit(AVATAR, 10, 0, 0, 0);
+        let lost = 30 - g.stats.get(AVATAR).unwrap().hp;
+        assert!(lost <= 1, "{lost}");
+        landed += lost;
+        for _ in 0..10 {
+            g.update(1.0 / 30.0, &Input::default());
+        }
+    }
+    assert!(landed > 20, "{landed}");
+}
+
+/// T4: with the Avatar as his quarry he fights by his spells alone (his going-into-combat script
+/// runs SPELCMBT's loop, and his brain waits on it): never a swing; close by, the ring of fire;
+/// 900 away, nothing but turning to face.
+#[test]
+#[ignore]
+fn malchir_fights_with_spells_only() {
+    use u8data::anim::action;
+    for (far, ring) in [(150, Some(true)), (400, None), (900, Some(false))] {
+        let Some(mut g) = malchir() else { return };
+        let m = g.world.get(27).unwrap();
+        let at = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1)]
+            .iter()
+            .map(|&(dx, dy)| (m.x + dx * far, m.y + dy * far, m.z))
+            .find(|&p| g.world.fits(&g.data, AVATAR, p))
+            .expect("room");
+        g.put_avatar(14, at);
+        g.stats.get_mut(AVATAR).unwrap().immortal = true;
+        g.world.set_in_combat(27, true);
+        g.world.set_target(27, AVATAR);
+        let (mut swung, mut fire, mut spells) = (false, false, 0);
+        for _ in 0..60 * 30 {
+            g.update(1.0 / 30.0, &Input::default());
+            answer(&mut g);
+            swung |= g.world.acting(27).is_some_and(|a| a.0 == action::ATTACK);
+            fire |= g.world.objects().any(|i| g.world.get(i).is_some_and(|it| it.shape == 569));
+            spells += g.world.acting(27).is_some_and(|a| a.2 == 0 && a.0 != action::ATTACK && a.0 >= 27) as u32;
+        }
+        assert!(!swung, "{far} away: no swing");
+        if let Some(r) = ring {
+            assert_eq!(fire, r, "{far} away: the ring of fire {}", if r { "comes" } else { "doesn't" });
+        }
+        println!("{far} away: ring {fire}, spell frames {spells}");
+    }
+}
+
+/// T5: what he leaves (ANIMCALL.C, shape 187): never coins, oil or 579; always a focus (397);
+/// a 766 about half the time.
+#[test]
+#[ignore]
+fn malchir_dies_with_a_sorcerers_things() {
+    use u8engine::combat::dmg;
+    let Some(mut g) = malchir() else { return };
+    let mut keepsakes = 0;
+    for _ in 0..200 {
+        for id in g.world.contents(27) {
+            g.world.destroy(&g.data, id);
+        }
+        let s = g.stats.get_mut(27).unwrap();
+        (s.dead, s.hp, s.anim_lock) = (false, 40, false);
+        g.receive_hit(27, AVATAR, 0, 255, dmg::PIERCE);
+        assert!(g.stats.get(27).unwrap().dead);
+        let left: Vec<u32> = g.world.contents(27).iter().filter_map(|&i| g.world.get(i)).map(|it| it.shape).collect();
+        assert!(!left.iter().any(|s| [143, 592, 579].contains(s)), "{left:?}");
+        assert!(left.contains(&397), "{left:?}");
+        keepsakes += left.contains(&766) as u32;
+    }
+    assert!((70..130).contains(&keepsakes), "766 in {keepsakes} of 200");
 }

@@ -15,17 +15,29 @@ pub fn get_dir(c: &mut Ctx) -> u32 {
     c.host.dir(c.this()) as u32
 }
 
-/// doAnim(action, dir, …): show the action's first frame facing `dir`, and return a process that
-/// ends when the animation does (scripts wait on it): after it has played, or as it fails,
-/// running into something (none if it failed on its first frame: ANIMPRIM.C).
+/// doAnim(action, dir, most, stop): return a process that ends when the animation does (scripts
+/// wait on it): after it has played, or as it fails, running into something (none if it failed
+/// on its first frame: ANIMPRIM.C). `stop`: what it was doing stops, else it's queued after
+/// that and what was queued before, unless more than `most` are (NPC.C doAnim; `most` 0: unless
+/// it's doing anything). Started now, its first frame shows facing `dir`.
 pub fn do_anim(c: &mut Ctx) -> u32 {
     let id = c.this();
+    let (action, most, stop) = (c.arg2(4) as usize, c.arg2(8) as usize, c.arg2(10) != 0);
+    let n = c.host.queued(id);
+    if stop {
+        c.host.stop_acting(id);
+    } else if n > most {
+        return 0;
+    } else if n > 0 {
+        // (Direction 8: the way it faces when it starts.)
+        let pid = c.vm.spawn_external(id, crate::usecode::vm::ANIM_PROC);
+        return if c.host.queue(id, action, (c.arg2(6) as usize).min(8), pid) { pid as u32 } else { 0 };
+    }
     // (Direction 8 is "the way it faces now".)
     let dir = match c.arg2(6) {
         d @ 0..8 => d as usize,
         _ => c.host.dir(id) as usize,
     };
-    let action = c.arg2(4) as usize;
     let ticks = match c.host.play(id, action, dir) {
         Some(0) => return 0,
         t => t.map_or(4, |t| t.max(2)),

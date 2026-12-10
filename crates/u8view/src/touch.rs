@@ -280,7 +280,7 @@ impl crate::App {
                 Out::Left(down) => self.mouse_button(left, down, el),
                 Out::Cancel => self.cancel_press(),
                 Out::Walk(_) => {}
-                Out::Jump if self.controlling() && !self.ui_blocking() => self.both_buttons(),
+                Out::Jump if self.controlling() && !self.ui_blocking() => self.both_buttons(false),
                 Out::Jump => {}
                 Out::Zoom(steps) => self.zoom_by(steps),
                 Out::RightTap => {

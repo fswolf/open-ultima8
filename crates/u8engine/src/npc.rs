@@ -1,7 +1,8 @@
-//! Walking somewhere. Scripts' walks (`pathfindToItem`, `pathfindToPoint`) go as the original's
-//! pathfinder does (PATHFIND.C, [`Dos`]): a step at a time, the way to the goal or the next way
-//! round, following a wall once turned aside. Loitering and closing in on a foe still plan a
-//! route with [`path::find`] and take it one doAnim at a time, as ScummVM's PathfinderProcess.
+//! Walking somewhere. Scripts' walks (`pathfindToItem`, `pathfindToPoint`) and fighters closing in
+//! on their quarry go as the original's pathfinder does (PATHFIND.C, [`Dos`]): a step at a time,
+//! the way to the goal or the next way round, following a wall once turned aside. Loitering
+//! still plans a route with [`path::find`] and takes it one doAnim at a time, as ScummVM's
+//! PathfinderProcess.
 //! Either way the animation moves the walker, and whoever waits is told whether it got there.
 use crate::avatar::anim_frame;
 use crate::path::{self, Step};
@@ -49,6 +50,9 @@ struct Dos {
     left: bool,
     /// The step that gets there is under way.
     arrived: bool,
+    /// Steps taken, and at most how many (a fighter's walk at its quarry: 12; none for a script's).
+    steps: u32,
+    max: Option<u32>,
 }
 
 /// A step landing this near a point (or an item that isn't solid) gets there.
@@ -75,8 +79,27 @@ impl Walk {
             tf.has(u8data::typeflag::flag::SOLID) && tf.dims().2 > 0
         });
         let best = world.get(actor).map_or(i32::MAX, |a| chess((a.x, a.y), (to.0, to.1)));
-        let dos = Dos { target, solid, best, last: 8, before: 8, sweeping: false, left: false, arrived: false };
+        let dos = Dos {
+            target,
+            solid,
+            best,
+            last: 8,
+            before: 8,
+            sweeping: false,
+            left: false,
+            arrived: false,
+            steps: 0,
+            max: None,
+        };
         Self { dos: Some(dos), ..Self::new(pid, actor, to, 0) }
+    }
+
+    /// At most `n` steps (more to go fails it).
+    pub fn capped(mut self, n: u32) -> Self {
+        if let Some(d) = &mut self.dos {
+            d.max = Some(n);
+        }
+        self
     }
 
     /// Which way it's walking.
@@ -150,7 +173,9 @@ impl Walk {
     /// A step of a script's walk (PATHFIND.C process): nothing while the walker is out of the fast
     /// area or acting; done once the step that gets there is taken, or standing on the goal's
     /// spot (at its height; else it fails); else the next step ([`next_way`](Self::next_way)),
-    /// failing when no way goes. It ends facing the goal.
+    /// failing when no way goes or its steps are used up. Each step is turned to first (a turn
+    /// of more than one way round, or before the step that gets there any turn or a stand); it
+    /// ends turning to face the goal and standing (PATHFIND.C end).
     fn step_dos(&mut self, gd: &GameData, world: &mut World) -> Option<bool> {
         let mut d = self.dos?;
         if !world.is_fast(self.actor) || world.is_acting(self.actor) {
@@ -166,9 +191,11 @@ impl Walk {
             _ => None,
         };
         let done = done.or_else(|| match self.next_way(gd, world, &mut d) {
+            Some(_) if !d.arrived && d.max == Some(d.steps) => Some(false),
             Some(dir) => {
-                (self.dir, d.before, d.last) = (dir, d.last, dir);
-                world.play(gd, self.actor, Self::action(gd, world, self.actor), dir);
+                (self.dir, d.before, d.last, d.steps) = (dir, d.last, dir, d.steps + 1);
+                turn_to(gd, world, self.actor, dir, d.arrived);
+                world.queue(self.actor, Self::action(gd, world, self.actor), dir, 0);
                 None
             }
             None => Some(false),
@@ -177,7 +204,9 @@ impl Walk {
         if done.is_some() {
             let at = d.target.and_then(|t| world.get(t)).map_or(self.to, |t| (t.x, t.y, t.z));
             self.dir = crate::geom::dir_towards(at.0 - it.x, at.1 - it.y) as usize;
-            self.stand(gd, world);
+            if !turn_to(gd, world, self.actor, self.dir, true) {
+                world.queue(self.actor, stand_of(world, self.actor), 8, 0);
+            }
         }
         done
     }
@@ -235,9 +264,10 @@ impl Walk {
         None
     }
 
-    /// Back to standing, facing the way it was going. The walk stays its last action (ScummVM's
-    /// pathfinder plays no stand at the end): Corinth, his round cut short by Beren's coming, says
-    /// "That person is a thief!" as in DOS, which a last action of standing turns to "This".
+    /// Back to standing, facing the way it was going, for a walk cut short (its script stopped,
+    /// a loiter ended). The walk stays its last action (a killed pathfinder plays no stand):
+    /// Corinth, his round cut short by Beren's coming, says "That person is a thief!" as in DOS,
+    /// which a last action of standing turns to "This".
     pub fn stand(&self, gd: &GameData, world: &mut World) {
         let Some(mut it) = world.get(self.actor) else { return };
         if let Some((f, flip)) = anim_frame(gd, it.shape, action::STAND, self.dir, 0) {
@@ -246,6 +276,46 @@ impl Walk {
             world.set(gd, self.actor, it);
         }
     }
+}
+
+/// The stand `id` turns and ends a walk with: in a fight its combat stand.
+fn stand_of(world: &World, id: ObjId) -> usize {
+    if world.in_combat(id) {
+        action::COMBAT_STAND
+    } else {
+        action::STAND
+    }
+}
+
+/// Turn `id` to face `to` (ANIM.C turnToFace), queued after what it's doing: by more than one
+/// way round (or `force`d, any), a look left or right (in a fight its combat stand) for each
+/// way passed, from where it faces, then a stand facing `to`, after a walk if it was running;
+/// `force`d and already facing it, a stand unless it last stood. True if anything was queued.
+pub(crate) fn turn_to(gd: &GameData, world: &mut World, id: ObjId, to: usize, force: bool) -> bool {
+    let dir = world.facing(gd, id).unwrap_or(to);
+    let (stand, last) = (stand_of(world, id), world.last_anim(id));
+    if to != dir && (force || (to != (dir + 7) % 8 && to != (dir + 1) % 8)) {
+        let clockwise = (1..=4).any(|k| (dir + k) % 8 == to);
+        let n = if clockwise { (to + 8 - dir) % 8 } else { (dir + 8 - to) % 8 };
+        if matches!(last, action::RUN | action::RUNNING_JUMP) {
+            world.queue(id, action::WALK, dir, 0);
+        }
+        let look = match (world.in_combat(id), clockwise) {
+            (true, _) => stand,
+            (_, true) => action::LOOK_RIGHT,
+            _ => action::LOOK_LEFT,
+        };
+        for k in 0..n {
+            world.queue(id, look, if clockwise { (dir + k) % 8 } else { (dir + 8 - k) % 8 }, 0);
+        }
+        world.queue(id, stand, to, 0);
+        return true;
+    }
+    if force && last != stand {
+        world.queue(id, stand, dir, 0);
+        return true;
+    }
+    false
 }
 
 /// The larger of the two distances across (DIST.C).

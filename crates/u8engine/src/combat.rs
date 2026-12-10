@@ -120,7 +120,8 @@ impl Game {
             return;
         }
         // Fighting someone already (COMBATBR.C: its brain has a target), as it was struck.
-        let engaged = self.world.in_combat(target) && self.world.target(target).now != 0;
+        let fighting = self.world.in_combat(target);
+        let engaged = fighting && self.world.target(target).now != 0;
         let kicked = self.is_person(by) && self.world.last_anim(by) == action::KICK;
         let damage = if damage == 0 && self.is_person(by) { self.damage_by(by) } else { damage };
         let kind = if kind == 0 { self.damage_type(by) } else { kind };
@@ -198,7 +199,7 @@ impl Game {
                         a.hurt(damage >= HEAVY);
                     }
                 }
-                _ if self.staggers(target, engaged, kicked) => {
+                _ if self.staggers(target, fighting, engaged, kicked) => {
                     // Then back to standing (in stance if fighting) the way they faced before: a
                     // reader thrown back in his chair is soon reading again.
                     let facing = self.world.facing(&self.data, target).unwrap_or((dir + 4) % 8);
@@ -231,17 +232,18 @@ impl Game {
         }
     }
 
-    /// Does `id`, hurt, stagger (ITEM.C receiveHit)? Already in a fight (`engaged`), what it's
-    /// doing is cut short for the stumble (killAllButDeathAnim), but not a fall or a getting up;
-    /// a spiked kind (piercing-proof) only one time in ten, or kicked, else it only makes the
-    /// stumble's sounds. Otherwise only if it isn't busy (doAnim won't queue it behind: Bentic
-    /// reading in his chair stays in it).
-    fn staggers(&mut self, id: ObjId, engaged: bool, kicked: bool) -> bool {
-        if engaged {
+    /// Does `id`, hurt, stagger (ITEM.C receiveHit)? In a fight, what it's doing is cut short for
+    /// the stumble (killAllButDeathAnim), but not a fall or a getting up. Fighting someone
+    /// (`engaged`), a spiked kind (piercing-proof) does so only one time in ten, or kicked, else it
+    /// only makes the stumble's sounds; with nobody to fight yet (its brain idle, as when it
+    /// fidgets) any kind does. Not in a fight, only if it isn't busy (doAnim won't queue it
+    /// behind: Bentic reading in his chair stays in it).
+    fn staggers(&mut self, id: ObjId, fighting: bool, engaged: bool, kicked: bool) -> bool {
+        if fighting {
             if matches!(self.world.acting(id), Some((action::DIE | action::STAND_UP, ..))) {
                 return false;
             }
-            let spiked = self.monster(id).is_some_and(|m| m.defence & dmg::PIERCE != 0);
+            let spiked = engaged && self.monster(id).is_some_and(|m| m.defence & dmg::PIERCE != 0);
             if spiked && !kicked && self.world.roll(10) != 0 {
                 let Some(it) = self.world.get(id) else { return false };
                 let dir = self.world.facing(&self.data, id).unwrap_or(0);

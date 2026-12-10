@@ -427,7 +427,7 @@ impl Game {
         self.shake.step(self.scripts.as_ref().map_or(0, |s| s.vm.quake));
         let falling: Vec<ObjId> = self.flights.iter().map(|f| f.id).collect();
         let aloft = self.world.tick_acting(&self.data, &falling);
-        for pid in std::mem::take(&mut self.world.failed) {
+        for pid in std::mem::take(&mut self.world.ended) {
             _ = self.vm().map(|vm| vm.finish(pid, 0));
         }
         self.anim_calls();

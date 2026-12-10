@@ -241,6 +241,9 @@ pub struct World {
     overlays: HashMap<ObjId, Overlay>,
     /// People playing an animation (scripts' doAnim, being hurt, dying).
     acting: Vec<Acting>,
+    /// Actions queued for people doing nothing, to start on the next tick (a new animation
+    /// process runs from the next cycle: until then a script can still stop it unseen).
+    starting: Vec<(ObjId, Vec<actors::Next>)>,
     /// Someone drawn this far (world units) from where they are: the Avatar going there.
     lag: Option<(ObjId, (i32, i32, i32))>,
     /// Sounds of animation frames shown since last asked (the sound, who made it).
@@ -249,8 +252,9 @@ pub struct World {
     pub(crate) calls: Vec<(ObjId, usize)>,
     /// Actors whose action ended with them gone (see [`World::stop_acting`]'s note_destroys).
     pub(crate) gone: Vec<ObjId>,
-    /// Processes waiting on actions that failed, to end now (ANIMPRIM.C fail).
-    pub(crate) failed: Vec<crate::usecode::Pid>,
+    /// Processes waiting on actions that ended (queued ones), failed (ANIMPRIM.C fail) or were
+    /// dropped, to end now.
+    pub(crate) ended: Vec<crate::usecode::Pid>,
     /// How many actions each actor has had fail (a walker plans again after one).
     fails: HashMap<ObjId, u32>,
     /// Who an action left unsupported, to fall, sent off at this speed.
@@ -347,10 +351,11 @@ impl World {
             fighting: HashMap::new(),
             overlays: HashMap::new(),
             acting: vec![],
+            starting: vec![],
             sounds: vec![],
             calls: vec![],
             gone: vec![],
-            failed: vec![],
+            ended: vec![],
             fails: HashMap::new(),
             aloft: vec![],
             entered: false,
@@ -570,6 +575,7 @@ impl World {
     pub(crate) fn left(&mut self) {
         self.entries.iter_mut().for_each(|e| e.fast = false);
         self.acting.clear();
+        self.starting.clear();
         self.lag = None;
         let gone: Vec<ObjId> = self.objects().filter(|&id| id >= 256 && self.disposable(id)).collect();
         for id in gone {
@@ -588,7 +594,7 @@ impl World {
     pub fn remove(&mut self, id: ObjId) {
         self.fighting.remove(&id);
         self.overlays.remove(&id);
-        self.acting.retain(|a| a.id != id);
+        self.drop_acting(id);
         self.last_anim.remove(&id);
         self.last_dir.remove(&id);
         self.first_step.remove(&id);

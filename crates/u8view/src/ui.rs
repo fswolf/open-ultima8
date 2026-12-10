@@ -145,11 +145,22 @@ pub struct ScriptUi {
     pub speech_size: usize,
     panels: Vec<Panel>,
     pub style: Style,
+    /// Where speech was last drawn (game pixels), for a click on it.
+    spoken: Vec<[i32; 4]>,
 }
 
 impl ScriptUi {
     pub fn new(fonts: Fonts) -> Self {
-        Self { fonts, type_font: PageFont::new(), speech: None, speech_size: 1, panels: vec![], style: Style::Modern }
+        let speech_size = 1;
+        Self {
+            fonts,
+            type_font: PageFont::new(),
+            speech: None,
+            speech_size,
+            panels: vec![],
+            style: Style::Modern,
+            spoken: vec![],
+        }
     }
 
     /// Speech and replies in the readable type (`on`) at one of [`SPEECH_SIZES`], or in the
@@ -201,6 +212,11 @@ impl ScriptUi {
     /// A question or a page is open: the player has to answer it first.
     pub fn blocking(&self) -> bool {
         self.panels.iter().any(|p| matches!(p, Panel::Ask { .. } | Panel::Read(_)))
+    }
+
+    /// Is (`x`, `y`, game pixels) on speech as last drawn?
+    pub fn on_speech(&self, x: i32, y: i32) -> bool {
+        self.spoken.iter().any(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
     }
 
     /// Show what a script asked for. `spoken`: seconds of recorded speech playing with a bark
@@ -546,12 +562,14 @@ impl ScriptUi {
             *off = Some((at.0 - r[0] - r[2] / 2, at.1 - r[1]));
             taken.push([at.0, at.1, w, h]);
         }
+        self.spoken.clear();
         for p in &mut self.panels {
             let spot = bark_rect(p, &rect_of);
             match p {
                 Panel::Bark { img, .. } => {
-                    let Some([x, y, ..]) = spot else { continue };
+                    let Some(r @ [x, y, ..]) = spot else { continue };
                     img.draw(canvas, ss, x, y, false); // speech fonts carry their own outline
+                    self.spoken.push(r);
                 }
                 Panel::Ask { classic, rects, hover, .. } if self.style == Style::Classic => {
                     // As ScummVM's AskGump: left to right 4 apart, a new row past 160 wide, rows

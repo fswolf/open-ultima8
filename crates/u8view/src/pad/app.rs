@@ -131,7 +131,7 @@ impl crate::App {
                     Act::MouseLeft => self.left_button(true),
                     Act::MouseRight => self.right_button(true),
                     _ if self.controlling() && !self.ui_blocking() => {
-                        self.both_buttons();
+                        self.both_buttons(false);
                         self.mouse_jump = self.pad_aim != Some(Aim::Walk); // (walking: the way it walks)
                     }
                     _ => {}

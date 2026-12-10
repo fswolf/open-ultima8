@@ -451,3 +451,46 @@ fn a_step_in_the_shallows_splashes() {
     }
     assert!(!splashing(&g), "a splash lasts its eight frames");
 }
+
+/// Someone sent the other way turns before the first step (ANIM.C turnToFace, PATHFIND.C
+/// process): a look over the shoulder for each way passed (only the Avatar has those: others
+/// pass them over), then a stand facing the step, then the walk; once there it turns to face
+/// the spot and stands (PATHFIND.C end).
+#[test]
+#[ignore]
+fn a_walker_turns_before_stepping_and_stands_at_the_end() {
+    let Some(mut g) = game(40) else { return };
+    for _ in 0..10 {
+        g.update(1.0 / 30.0, &Input::default());
+    }
+    let ways = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)];
+    // Someone in the fast area, with room 224 straight behind him.
+    let (who, face, to) = (2..256u16)
+        .filter(|&i| g.world.is_fast(i) && !g.world.is_void(i))
+        .filter_map(|i| {
+            let (it, f) = (g.world.get(i)?, g.world.facing(&g.data, i)?);
+            let (dx, dy) = ways[(f + 4) % 8];
+            let clear = (1..=7).all(|k| g.world.fits(&g.data, i, (it.x + dx * 32 * k, it.y + dy * 32 * k, it.z)));
+            clear.then_some((i, f, (it.x + dx * 224, it.y + dy * 224, it.z)))
+        })
+        .next()
+        .expect("someone to send");
+    assert!(g.data.anims.get(g.world.get(who).unwrap().shape, action::LOOK_RIGHT).is_none());
+    assert!(g.send_to(who, Err(to)));
+    let mut seen: Vec<(usize, usize)> = vec![];
+    for _ in 0..30 * 30 {
+        g.update(1.0 / 30.0, &Input::default());
+        if let Some((a, d, _)) = g.world.acting(who) {
+            if seen.last() != Some(&(a, d)) {
+                seen.push((a, d));
+            }
+        }
+    }
+    // Turned, a step; the step that gets there after a stand (a forced turn already facing:
+    // PATHFIND.C, the arriving step); at the end a stand facing the spot.
+    let (back, (stand, walk)) = ((face + 4) % 8, (action::STAND, action::WALK));
+    assert_eq!(seen[..4], [(stand, back), (walk, back), (stand, back), (walk, back)], "{seen:?}");
+    let it = g.world.get(who).unwrap();
+    let spot = u8engine::geom::dir_towards(to.0 - it.x, to.1 - it.y) as usize;
+    assert_eq!(seen[4..], [(stand, spot)], "stands at the end facing the spot: {seen:?}");
+}

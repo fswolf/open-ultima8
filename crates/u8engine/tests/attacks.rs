@@ -24,8 +24,8 @@ fn at(g: &Game, id: u16) -> (i32, i32) {
     g.world.get(id).map(|it| (it.x, it.y)).unwrap()
 }
 
-/// Jenna struck at the tavern: she cries for Beren, Orlok at the bar cries out too (but doesn't
-/// come: the Avatar's on the far side of the counter from him, and nobody walks part way), Beren
+/// Jenna struck at the tavern: she cries for Beren, Orlok at the bar cries out too and goes for the
+/// Avatar (round the counter as the original's pathfinder takes him: claude/out-of-reach.md), Beren
 /// comes, questions her, finds the Avatar guilty of assault and burns it. Salkind's scene too:
 /// there the arm that ends it lands on a leg it lay beside when thrown, after a bounce off the
 /// ceiling (each tick of a flight is its own move, as ScummVM's GravityProcess has it).
@@ -50,7 +50,7 @@ fn struck_townsfolk_bring_beren() {
         assert!(g.avatar_dead(), "map {map}: burned");
         if let (Some(o), Some(d)) = (also, moved) {
             assert!(by(o, "Beren") || by(o, "Sorcerer"), "{o} standing by cries out too: {said:?}");
-            assert!(d < 32, "{o} stays put (moved {d})");
+            println!("map {map}, {npc} struck: {o} moved {d} in 12 s");
         }
     }
 }

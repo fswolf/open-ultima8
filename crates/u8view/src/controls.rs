@@ -151,8 +151,8 @@ impl App {
         }
         if down {
             if self.right && self.controlling() {
-                self.both_buttons();
-            } else if self.controlling() && self.game.in_combat() && !self.over_window() {
+                self.both_buttons(false);
+            } else if self.controlling() && self.game.in_combat() && !self.over_window() && !self.for_words() {
                 // In combat stance (WORLD.C): a press blocks while held, a double click swings.
                 let now = Instant::now();
                 let double = self.last_left.is_some_and(|t| now - t < DOUBLE_CLICK);
@@ -180,6 +180,14 @@ impl App {
         }
         self.left_jumped = false;
         (self.press, self.press_item, self.dragging) = (None, None, false);
+    }
+
+    /// A press for what's said: a question or a page is open (it has the mouse), or the pointer
+    /// is on speech (a window of its own in the original: a click on it moves it on, in combat
+    /// too, rather than reaching the world).
+    fn for_words(&self) -> bool {
+        let (gx, gy) = self.mouse_game();
+        self.ui_blocking() || self.ui.as_ref().is_some_and(|u| u.on_speech(gx, gy))
     }
 
     /// What's under the pointer: in a window, else on the map.
@@ -509,7 +517,7 @@ impl App {
                 .is_some_and(|r| (r[0]..r[0] + r[2]).contains(&mx) && (r[1]..r[1] + r[3]).contains(&my));
             let on_avatar = on_figure || self.pointer().is_some_and(|p| p.1 == mouse::Reach::Short);
             if self.left {
-                self.both_buttons();
+                self.both_buttons(true);
             } else if self.last_right.is_some_and(|t| now - t < DOUBLE_CLICK) {
                 // Double right click: on the Avatar, weapon out or away; elsewhere in combat, a kick.
                 if on_avatar {
@@ -673,14 +681,18 @@ impl App {
         self.update_drag();
     }
 
-    /// Both buttons: jump towards the pointer (and a left press held isn't a click).
-    pub(super) fn both_buttons(&mut self) {
+    /// Both buttons: jump towards the pointer (and a left press held isn't a click); the right
+    /// one pressed `second`.
+    pub(super) fn both_buttons(&mut self, second: bool) {
         self.jump = true;
         self.mouse_jump = true;
-        // (Not a step as well: the right press that began it walks no more. But for the pull-up
-        // from hanging: the held right walks on from the top, WORLD.C.)
+        // The right held as a move goes on moving after (WORLD.C: its held flag is set by a
+        // press on its own and cleared only on letting go: running, the run goes on past the
+        // leap; hanging, the pull-up walks on from the top). One pressed with the left, second
+        // or within our wait for the left, isn't a step as well and walks no more till let go.
         let hanging = self.game.avatar.as_ref().is_some_and(|a| a.hanging());
-        (self.left_jumped, self.right_jumped) = (self.left, self.right && !hanging);
+        let chord = second || self.right_wait.is_some_and(|t| Instant::now() < t);
+        (self.left_jumped, self.right_jumped) = (self.left, self.right && chord && !hanging);
         (self.press, self.step_until, self.right_wait) = (None, None, None);
     }
 }
@@ -734,6 +746,24 @@ mod tests {
         a.right_button(true);
         std::thread::sleep(CHORD + Duration::from_millis(20));
         assert!(a.steering().is_some(), "pressed again, right walks");
+    }
+
+    /// Running, the left pressed: a running leap, and the right, held all along, runs on after
+    /// it (WORLD.C: the held right's flag goes only when it's let go).
+    #[test]
+    #[ignore]
+    fn the_run_goes_on_after_a_running_leap() {
+        let Some((mut a, _, _)) = carrying() else { return };
+        a.windows.close_all();
+        let ((_, (w, h)), z) = (a.world_view(), a.view.zoom as f64);
+        a.mouse = (w as f64 * z * 0.98, h as f64 * z / 2.0); // (far off to the right: a run)
+        a.right_button(true);
+        std::thread::sleep(CHORD + Duration::from_millis(20));
+        assert!(a.steering().is_some_and(|i| i.1), "running");
+        a.left_button(true);
+        assert!(a.jump, "both buttons leap");
+        (a.left, a.jump) = (false, false);
+        assert!(a.steering().is_some_and(|i| i.1), "the right, still down, runs on");
     }
 
     /// Hanging from a ledge with the right button down (Climbing Classic): the left pressed and
@@ -873,6 +903,43 @@ mod tests {
         let (dx, dy) = u8engine::geom::DIRS[to];
         assert!((x - from.0) * dx + (y - from.1) * dy > 0, "backed off towards the pointer: {from:?} to {:?}", (x, y));
         assert_eq!(a.game.avatar.as_ref().unwrap().dir, away, "still facing away");
+    }
+
+    /// In combat (the pointer red), a press with a question open goes to the question, and one
+    /// on speech moves it on: neither is a block or a swing.
+    #[test]
+    #[ignore]
+    fn in_combat_speech_and_questions_still_take_the_mouse() {
+        use u8engine::usecode::UiEvent;
+        let Some((mut a, _, _)) = carrying() else { return };
+        a.windows.close_all();
+        a.game.update(1.0 / 30.0, &Input { combat: true, ..Default::default() });
+        tick(&mut a, 60);
+        assert!(a.game.in_combat());
+        let (vw, vh) = a.view_size();
+        let pal = a.game.data.palette.clone();
+        let mut buf = vec![0u8; (vw * vh * 4) as usize];
+        let ask = UiEvent::Ask { pid: 0, item: 0, options: vec!["Name".into(), "Bye.".into()] };
+        a.ui.as_mut().unwrap().push(ask, &pal, None, None);
+        a.ui.as_mut().unwrap().draw(&mut u8render::Canvas::new(&mut buf, vw, vh), 1, (vw, vh), |_| None);
+        point_win(&mut a, (vw as i32 / 2, vh as i32 / 3));
+        a.left_button(true);
+        assert!(!a.guard && !a.attack && a.press.is_some(), "not a block: the question has the mouse");
+        a.left_button(false);
+        a.ui.as_mut().unwrap().clear();
+        let bark = UiEvent::Bark { pid: 0, item: 1, text: "Hello there.".into() };
+        a.ui.as_mut().unwrap().push(bark, &pal, None, None);
+        let over = |_| Some([vw as i32 / 2, vh as i32 / 2, 0, 0]);
+        a.ui.as_mut().unwrap().draw(&mut u8render::Canvas::new(&mut buf, vw, vh), 1, (vw, vh), over);
+        point_win(&mut a, (vw as i32 / 2, vh as i32 / 2 - 3));
+        a.left_button(true);
+        assert!(!a.guard && !a.attack, "not a block: on the speech");
+        a.left_button(false);
+        assert!(a.ui.as_ref().unwrap().is_empty(), "the speech moved on");
+        point_win(&mut a, (vw as i32 / 2, vh as i32 - 4));
+        a.left_button(true);
+        assert!(a.guard || a.face.is_some(), "elsewhere, a combat press as ever (a block, or a turn)");
+        a.left_button(false);
     }
 
     /// The view on the floor by the Avatar, `dx`, `dy` from him (world units).

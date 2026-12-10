@@ -275,80 +275,119 @@ const LOOT_AREA: (i32, i32) = (60, 40);
 /// Those who rise again do so after 2 to 25 seconds (ITEM.C receiveHit: Wait rndRange(2, 25)
 /// × 30).
 const RISE_AFTER: (u32, u32) = (2 * 30, 25 * 30);
-/// Sorcerers' foci (wand, rod, symbol, talisman: frames for charged and spent).
+/// Sorcerers' foci (wand, rod, symbol, talisman: frames for charged and spent), and reagents.
 const FOCUS: u32 = 397;
+const REAGENT: u32 = 398;
 
 impl Game {
-    /// A creature of a kind with loot or that rises again has died (`kind`: what killed it;
-    /// `target`: whom it was fighting, whom it goes back to if it rises).
+    /// Someone has died (`kind`: what killed it; `target`: whom it was fighting, whom it goes back
+    /// to if it rises). A hatched one loses what it carried; then what its shape leaves (ANIMCALL.C
+    /// deathAnimCall); a skeleton not burnt gets up again later, and leaves nothing.
     pub(crate) fn monster_died(&mut self, id: ObjId, kind: u16, target: crate::world::Target) {
-        let Some(m) = self.monster(id) else { return };
         if self.fast_only(id) {
             self.world.take_contents(id); // what a hatched creature picked up goes with it
         }
-        for loot in m.loot {
-            self.give_loot(id, loot);
-        }
-        if m.resurrects && kind & crate::combat::dmg::FIRE == 0 {
+        let m = self.monster(id);
+        let rises = m.is_some_and(|m| m.resurrects) && kind & crate::combat::dmg::FIRE == 0;
+        if rises {
             let wait = RISE_AFTER.0 + self.world.roll(RISE_AFTER.1 - RISE_AFTER.0 + 1);
             self.rising.push((id, wait, target));
         }
-    }
-
-    fn give_loot(&mut self, id: ObjId, loot: &monsters::Loot) {
-        use monsters::Loot;
-        match *loot {
-            Loot::Items { shape, frames, permille, count, map } => {
-                if map != 0 && map as u16 != self.map() || self.world.roll(1000) >= permille as u32 {
-                    return;
+        let Some(it) = self.world.get(id) else { return };
+        // What each shape leaves, as bits: 1 coins, 2 oil flasks (592), 4 shape 579, 0x10 a weapon,
+        // 0x20 a torax's 537, 0x40 a 766, 0x80 a sorcerer's reagents and foci, 0x100 a daemon's
+        // reagents. Coins and the rest come in amounts by the kind's wealth.
+        let drops = match it.shape {
+            119 if !rises => 0x5f,
+            83 => 0x5f,
+            214 => 3,
+            357 => 7,
+            574 => 0x1f,
+            monsters::GHOST => {
+                if self.map() == 54 {
+                    // (A place's own treasure, made plainly: it stays when left.)
+                    let thing = self.loot_item(id, 821, 0, 0);
+                    if let Some(t) = self.world.get(thing) {
+                        self.world.set(&self.data, thing, Item { flags: t.flags & !item_flag::DISPOSABLE, ..t });
+                    }
                 }
-                let n = count.0 + self.world.roll((count.1 - count.0) as u32 + 1) as u16;
-                if self.data.typeflags.get(shape).family == u8data::typeflag::family::QUANTITY {
-                    let pile = self.loot_item(id, shape, 0, n);
-                    self.trigger(pile, crate::usecode::event::COMBINE); // its frame shows the amount
-                } else {
-                    for _ in 0..n {
-                        let f = frames[self.world.roll(frames.len() as u32) as usize];
-                        let thing = self.loot_item(id, shape, f, 0);
-                        if map != 0 {
-                            // (A place's own treasure is made plainly, not as loot: ANIMCALL.C's
-                            // Khumash-Gor scimitar stays when left.)
-                            if let Some(mut t) = self.world.get(thing) {
-                                t.flags &= !item_flag::DISPOSABLE;
-                                self.world.set(&self.data, thing, t);
-                            }
-                        }
+                0x43
+            }
+            120 => 0x20,
+            187 | 191 | 192 | 200 | 315 | 316 => 0xc0,
+            269 => 0x41,
+            96 => 0x102 | if id == 57 { 0x80 } else { 0 },
+            _ => 0,
+        };
+        let wealth = m.map_or(0, |m| m.wealth());
+        let w = &mut self.world;
+        let roll = |w: &mut World, n: u32| w.roll(n.max(1));
+        let range = |w: &mut World, lo: u32, hi: u32| lo + w.roll(hi - lo + 1);
+        let mut made: Vec<(u32, u32, u16)> = vec![];
+        if drops & 1 != 0 && roll(w, 2) == 0 {
+            made.push((143, 0, (wealth / 5 + roll(w, wealth / 4 + 1)) as u16));
+        }
+        if drops & 2 != 0 && roll(w, 3) == 0 {
+            for _ in 0..roll(w, (wealth / 25 + 2).min(3)) + 1 {
+                made.push((592, if roll(w, 2) == 0 { 0 } else { 4 }, 0));
+            }
+        }
+        if drops & 4 != 0 && roll(w, 3) == 0 {
+            for _ in 0..roll(w, wealth / 10 + 2) {
+                made.push((579, if roll(w, 2) == 0 { 0 } else { 4 }, 0));
+            }
+        }
+        if drops & 0x10 != 0 {
+            // Each weapon by its chance in a hundred, in this order; after one, half the time no more.
+            for (shape, chance) in [(540, 7), (541, 5), (542, 3), (420, 2), (419, 1), (418, 15), (417, 9)] {
+                if roll(w, 100) < chance {
+                    made.push((shape, 0, 0));
+                    if roll(w, 2) == 0 {
+                        break;
                     }
                 }
             }
-            Loot::Weapon => {
-                let w = monsters::WEAPON_LOOT.iter().copied().find(|&(_, chance)| self.world.roll(100) < chance);
-                if let Some((shape, _)) = w {
-                    self.loot_item(id, shape, 0, 1);
+        }
+        if drops & 0x20 != 0 {
+            made.push((537, 2, 0));
+        }
+        if drops & 0x80 != 0 {
+            for _ in 0..roll(w, 9) {
+                made.push((REAGENT, roll(w, 14), 0));
+            }
+            for _ in 0..roll(w, 5) {
+                made.push((REAGENT, range(w, 14, 20), 0));
+            }
+            // The foci: by its chance, the charged one (quality: charges low, spell high) by
+            // another, else the spent one; the symbol always, one way or the other.
+            let foci =
+                [(80, 40, 0, 15, (3, 6), (1, 4)), (60, 20, 3, 16, (3, 6), (1, 7)), (20, 10, 9, 18, (1, 2), (10, 11))];
+            for (odds, live, charged, spent, lo, hi) in foci {
+                if roll(w, 100) < odds {
+                    made.push(match roll(w, 100) < live {
+                        true => (FOCUS, charged, (range(w, lo.0, lo.1) | range(w, hi.0, hi.1) << 8) as u16),
+                        false => (FOCUS, spent, 0),
+                    });
                 }
             }
-            Loot::Focus => {
-                // (chance in 10, frames charged/spent, chance in 10 of charges, charges, spells)
-                for (odds, (charged, spent), live, charges, spells) in [
-                    (8, (0, 15), 4, (3, 6), (1, 4)),
-                    (6, (3, 16), 2, (3, 6), (1, 7)),
-                    (5, (12, 19), 5, (1, 1), (1, 11)),
-                    (2, (9, 18), 2, (1, 2), (10, 11)),
-                ] {
-                    if self.world.roll(10) >= odds {
-                        continue;
-                    }
-                    let (frame, quality) = if self.world.roll(10) < live {
-                        let spell = (spells.0 + self.world.roll(spells.1 - spells.0 + 1)) as u16;
-                        // A symbol holds one charge, but several of ignite or extinguish.
-                        let n = if charged == 12 && spell < 4 { (3, 6) } else { charges };
-                        let c = (n.0 + self.world.roll(n.1 - n.0 + 1)) as u16;
-                        (charged, spell << 8 | c)
-                    } else {
-                        (spent, 0)
-                    };
-                    self.loot_item(id, FOCUS, frame, quality);
+            made.push(if roll(w, 100) < 50 { (FOCUS, 12, (1 | range(w, 10, 11) << 8) as u16) } else { (FOCUS, 19, 0) });
+        }
+        if drops & 0x100 != 0 {
+            for (frame, odds) in [(18, 80), (19, 70), (20, 50), (20, 50)] {
+                if roll(w, 100) < odds {
+                    made.push((REAGENT, frame, 0));
                 }
+            }
+        }
+        if drops & 0x40 != 0 && roll(w, 2) == 0 {
+            let frames = self.data.shapes.get(766).len().max(1) as u32;
+            let f = self.world.roll(frames);
+            made.push((766, f, 0));
+        }
+        for (shape, frame, q) in made {
+            let thing = self.loot_item(id, shape, frame, q);
+            if shape == 143 {
+                self.trigger(thing, crate::usecode::event::COMBINE); // its frame shows the amount
             }
         }
     }

@@ -181,6 +181,15 @@ pub trait Host {
     }
     /// Process `pid` waits on what an actor is acting out, and ends if that fails.
     fn wait_on_acting(&mut self, _id: ObjId, _pid: crate::usecode::Pid) {}
+    /// How many actions an actor is acting out or has queued.
+    fn queued(&self, _id: ObjId) -> usize {
+        0
+    }
+    /// Queue an action after what an actor is doing (`dir` 8: the way it faces then); process
+    /// `pid` ends when it does. False: anim-locked.
+    fn queue(&mut self, _id: ObjId, _action: usize, _dir: usize, _pid: crate::usecode::Pid) -> bool {
+        false
+    }
 }
 
 /// Where the top of the ethereal stack goes.
@@ -472,6 +481,16 @@ impl Host for WorldHost<'_> {
     }
     fn wait_on_acting(&mut self, id: ObjId, pid: crate::usecode::Pid) {
         self.world.wait_on_acting(id, pid);
+    }
+    fn queued(&self, id: ObjId) -> usize {
+        self.world.queued(id)
+    }
+    fn queue(&mut self, id: ObjId, action: usize, dir: usize, pid: crate::usecode::Pid) -> bool {
+        if self.stats.get(id).is_some_and(|s| s.anim_lock) {
+            return false;
+        }
+        self.world.queue(id, action, dir, pid);
+        true
     }
     fn dir(&self, id: ObjId) -> u8 {
         self.world.facing(self.data, id).unwrap_or(4) as u8
