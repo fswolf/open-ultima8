@@ -281,7 +281,7 @@ fn monster_eggs_hatch_into_free_npc_slots() {
         (a.x, a.y, a.z) = (x, y, z);
         g.world.set(&g.data, AVATAR, a);
     };
-    tick(&mut g, 0.2);
+    skip_opening(&mut g);
     // Into the range of a MONEGG usecode egg (id 1) on the shore: its monster eggs hatch a child
     // and a torax into the first free NPC slots (62 on, as the original's free list has them).
     place(&mut g, (14207, 2783, 48));

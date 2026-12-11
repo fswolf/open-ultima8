@@ -621,6 +621,7 @@ fn the_gate_guard_goes_back_to_his_patrol() {
     for replies in [&["I am the", "The Lurker"][..], &["I am the", "Open"], &["What is your", "I am the", "Bye"]] {
         let Some(mut g) = saved(0) else { return };
         g.set_view(640.0, 400.0);
+        skip_opening(&mut g);
         let egg = g.world.objects().find(|&id| g.world.get(id).is_some_and(|it| it.shape == 73 && it.quality == 34));
         let e = g.world.get(egg.expect("the guard's egg")).unwrap();
         g.put_avatar(3, (e.x, e.y + 200, e.z));
@@ -759,6 +760,7 @@ fn the_docks_are_cleared_after_the_execution() {
     use u8data::save::Save;
     let Some(mut g) = saved(0) else { return };
     g.set_view(640.0, 400.0);
+    skip_opening(&mut g);
     let egg = g.world.objects().find(|&id| g.world.get(id).is_some_and(|it| it.shape == 73 && it.quality == 4));
     g.put_avatar(3, (11732, 5900, 48));
     g.trigger(egg.expect("the execution's egg"), u8engine::usecode::event::HATCH);

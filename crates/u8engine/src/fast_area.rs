@@ -1,4 +1,5 @@
-//! The "fast area": the neighbourhood of the Avatar where the world is live. Items get the
+//! The "fast area": the neighbourhood of the camera (normally on the Avatar) where the world is
+//! live (CAMERA.C move_to takes the item cache along: ITEMCACH.C goTo). Items get the
 //! `enterFastArea` event when they come into it and `leaveFastArea` when they drop out — NPCs
 //! start their routines, fires and fountains their sounds, many eggs their scripts.
 use crate::world::{ObjId, World, AVATAR};
@@ -50,17 +51,17 @@ impl FastArea {
         holds(self.reach(), at, x, y)
     }
 
-    /// Recompute around the Avatar (nothing is fast on a map without it). A new map's items
-    /// all start outside.
-    pub fn update(&mut self, world: &mut World) -> Change {
+    /// Recompute around `at`, where the camera looks (nothing is fast on a map without the
+    /// Avatar). A new map's items all start outside.
+    pub fn update(&mut self, world: &mut World, at: (i32, i32)) -> Change {
         let now: Vec<ObjId> = match world.get(AVATAR) {
-            Some(av) => {
+            Some(_) => {
                 // (A square round the diamond, then the diamond.)
                 let (sum, diff) = self.reach();
-                world.fast_reach = (sum, diff);
+                (world.fast_reach, world.fast_at) = ((sum, diff), Some(at));
                 let square = ((sum + diff) / 2 + 1) * REGION;
-                let holds = |id| world.get(id).is_some_and(|it| self.holds((av.x, av.y), it.x, it.y));
-                world.area(av.x, av.y, square).into_iter().filter(|&id| holds(id)).collect()
+                let holds = |id| world.get(id).is_some_and(|it| self.holds(at, it.x, it.y));
+                world.area(at.0, at.1, square).into_iter().filter(|&id| holds(id)).collect()
             }
             None => vec![],
         };

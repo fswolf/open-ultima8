@@ -306,6 +306,51 @@ fn flash_keeps_the_roof_cut_while_the_avatar_is_away() {
     assert!(g.world.get(AVATAR).is_some_and(|b| (b.x, b.y) != (a.x, a.y)), "and landed elsewhere");
 }
 
+/// Flash parks the Avatar at the map's origin with the camera taken off him first, then sends
+/// him to the spot. The original's item cache goes where the camera looks (CAMERA.C move_to,
+/// ITEMCACH.C goTo), so nothing round where he was leaves the fast area: Fire Shield's flames
+/// stay, hatched guards and creatures aren't put away and made again, the dead stay dead.
+/// (Ours moved it with him: everything round left and came back, the original's leave-and-come-
+/// back reset.)
+#[test]
+#[ignore]
+fn flash_leaves_the_world_round_him_as_it_was() {
+    let Some(mut g) = saved(10) else { return };
+    g.put_avatar(41, (20396, 14716, 48));
+    let flames = |g: &Game| g.world.objects().filter(|&o| g.world.get(o).is_some_and(|i| i.shape == 569)).count();
+    let shield = sorcery(&mut g, 3, 6);
+    use_and_watch(&mut g, shield, 6.0); // (the ring done)
+    let lit = flames(&g);
+    assert!(lit > 10, "a ring of flames");
+    let a = g.world.get(AVATAR).unwrap();
+    let (px, py) = (a.x + 160, a.y);
+    let floor = g.world.objects().find(|&c| {
+        g.world.abs_box(c).is_some_and(|b| b.z1 == a.z && b.x0 < px && px <= b.x1 && b.y0 < py && py <= b.y1)
+    });
+    let fast: Vec<u16> = g.world.objects().filter(|&o| o != AVATAR && g.world.is_fast(o)).collect();
+    let flash = sorcery(&mut g, 0, 3);
+    g.trigger(flash, event::USE);
+    let mut away = 0;
+    for t in 0..8 * 30 {
+        g.update(1.0 / 30.0, &Input::default());
+        for e in g.take_events() {
+            match e {
+                UiEvent::Target { pid } => g.vm().unwrap().finish(pid, floor.expect("a floor spot") as u32),
+                UiEvent::Bark { pid, .. } => g.vm().unwrap().finish(pid, 0),
+                _ => {}
+            }
+        }
+        let parked = g.world.get(AVATAR).is_some_and(|a| (a.x, a.y, a.z) == (0, 0, 0));
+        away += parked as u32;
+        // (Once he's down at the spot, 160 on, its edge may move on with him, as it does walking.)
+        let left = fast.iter().filter(|&&o| g.world.get(o).is_some() && !g.world.is_fast(o)).count();
+        assert!(!parked || left == 0, "tick {t}: {left} things left the fast area while he was away");
+    }
+    assert!(away > 10, "the Avatar was away {away} ticks");
+    assert!(g.world.get(AVATAR).is_some_and(|b| (b.x, b.y) != (a.x, a.y)), "and landed elsewhere");
+    assert_eq!(flames(&g), lit, "the flames stay");
+}
+
 /// The Skull of Quakes (SKULLHEA) as the original has it, checked against DOS: used on its socket
 /// (805) in the Catacombs it goes there, shakes the ground (strength 5) with sounds 48 and 49,
 /// sets postEarthQuake, and the Avatar's teleport away and back makes the Catacombs' swapped

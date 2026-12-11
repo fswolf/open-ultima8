@@ -24,6 +24,18 @@ pub fn answer(g: &mut Game) {
     }
 }
 
+/// A new game's opening played out (he gets up, Devon's talk answered "Goodbye."): till then
+/// its scene holds the camera, and the fast area with it, at the docks.
+pub fn skip_opening(g: &mut Game) {
+    for t in 0..90 * 30 {
+        if t > 30 && !g.in_stasis() && g.camera_on_avatar() {
+            return;
+        }
+        g.update(1.0 / 30.0, &Input::default());
+        answer(g);
+    }
+}
+
 /// The test saves' backpack is over full (a bag inside it: 188 of 175, so the original, and we,
 /// won't take more): put that bag down by the Avatar to make room. Returns it.
 pub fn make_room(g: &mut Game) -> Option<u16> {

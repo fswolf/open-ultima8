@@ -287,6 +287,8 @@ pub struct World {
     /// How far the fast area reaches round the Avatar (regions in x + y and x - y; see
     /// [`fast_area`](crate::fast_area)), as of its last update.
     pub(crate) fast_reach: (i32, i32),
+    /// Where the fast area is round (the camera's spot at its last update).
+    pub(crate) fast_at: Option<(i32, i32)>,
 }
 
 impl World {
@@ -368,6 +370,7 @@ impl World {
             seq_front: -1,
             seq_back: 0,
             fast_reach: crate::fast_area::DOS_REACH,
+            fast_at: None,
             classic: false,
             roomy_bags: false,
         };
@@ -508,7 +511,8 @@ impl World {
     }
     /// Would a spot be in the fast area (round where the Avatar is now)?
     pub fn in_fast_area(&self, x: i32, y: i32) -> bool {
-        self.get(AVATAR).is_some_and(|a| crate::fast_area::holds(self.fast_reach, (a.x, a.y), x, y))
+        let at = self.fast_at.or_else(|| self.get(AVATAR).map(|a| (a.x, a.y)));
+        at.is_some_and(|at| crate::fast_area::holds(self.fast_reach, at, x, y))
     }
     pub fn set_fast(&mut self, id: ObjId, on: bool) {
         if let Some(i) = self.index(id) {

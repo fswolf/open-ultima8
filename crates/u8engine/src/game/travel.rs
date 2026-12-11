@@ -149,8 +149,12 @@ impl Game {
         self.move_avatar(map, at, None)
     }
 
-    /// Put the Avatar at (x, y, z) on `map` (testing tools). False if there's no Avatar.
+    /// Put the Avatar at (x, y, z) on `map` (testing tools, the cheats' teleports), the camera
+    /// back on him (a scene's glide it cuts short ends there). False if there's no Avatar.
     pub fn put_avatar(&mut self, map: u16, at: (i32, i32, i32)) -> bool {
+        if let (Some(pid), Some(s)) = (self.camera.reset(), &mut self.scripts) {
+            s.vm.finish(pid, 0);
+        }
         self.move_avatar(map, at, None)
     }
 
@@ -201,10 +205,19 @@ impl Game {
 }
 
 impl Game {
-    /// The fast area round where the Avatar is now: what comes in gets its event, what goes out
-    /// its own (hatched creatures put away, passing pieces gone).
+    /// The fast area round where the camera looks now (on the Avatar, but in a scene holding it
+    /// elsewhere: Flash parks him at the map's origin with the camera left where it was, and
+    /// nothing round it leaves): what comes in gets its event, what goes out its own (hatched
+    /// creatures put away, passing pieces gone).
     pub(crate) fn refresh_fast(&mut self) {
-        let change = self.fast.update(&mut self.world);
+        // (Following him, round him, at the map's origin too, as the original's camera goes
+        // there with a teleport though the view's left where it was: the Skull of Quakes.)
+        let at = match self.camera_on_avatar() {
+            true => self.world.get(AVATAR).map(|a| (a.x, a.y, a.z)),
+            false => self.camera.focus(&self.world),
+        };
+        let Some((x, y, _)) = at else { return };
+        let change = self.fast.update(&mut self.world, (x, y));
         for id in change.entered {
             if !self.stats.get(id).is_some_and(|s| s.dead) {
                 self.trigger(id, event::ENTER_FAST_AREA); // (not the dead: ScummVM)
@@ -234,10 +247,12 @@ impl Game {
         e.it.flags & item_flag::FAST_ONLY != 0 && !e.glob
     }
 
-    /// A script sent the Avatar to `at` on this map: the fast area goes with it there and then
-    /// (the original moves its item cache in the teleport itself, ITEMCACH.C goTo), even if the
-    /// same script sends it straight back. The Skull of Quakes does just that, so the swapped
-    /// parts of the Catacombs (GLOBSWAP) are made again for after the quake.
+    /// A script sent the Avatar to `at` on this map: with the camera on him, the fast area goes
+    /// with it there and then (the original moves the camera, and its item cache, in the
+    /// teleport itself: NPC.C teleport, CAMERA.C move_to), even if the same script sends it
+    /// straight back. The Skull of Quakes does just that, so the swapped parts of the Catacombs
+    /// (GLOBSWAP) are made again for after the quake. With the camera held elsewhere (Flash),
+    /// nothing moves.
     pub(crate) fn avatar_jumped(&mut self, at: (i32, i32, i32)) {
         let Some(now) = self.world.get(AVATAR) else { return };
         if (now.x, now.y, now.z) != at {
