@@ -265,6 +265,25 @@ exactly as the original. It can be turned on mid-game; pieces for the map you're
 The original never clears the "dead walk" flag once set, so the game day limit is ours: without it
 those people would never speak again.
 
+## Voice packs
+
+A mod being tried out: spoken lines for characters who only had text. The repo's
+[`voice-packs`](voice-packs) folder voices **Devon, Queen Mordea, Bentic, Mythran, Beren and
+Jenna**, every line of theirs, made with ElevenLabs.
+
+- **Installing:** put the `voice-packs` folder next to your `U8` game folder (a copy of this
+  repo already has it there). Or copy its `assets/sounds/voice` folder to a folder named `voice`
+  next to the program, or in the settings folder (`~/.config/open-ultima8/voice`,
+  `%APPDATA%\open-ultima8\voice` on Windows).
+- **In the game:** a voiced line plays its clip, and the text stays up until the clip ends.
+  Other sounds dip while someone speaks. Clicking the text moves the voice on with it. Lines
+  that say your name are spoken without it; the text still shows it.
+- **Turning it off:** Settings → Sound → **Voices**. It reads "No voice pack" when none was
+  found. Lines without a clip show as text, as before.
+- **How a pack is laid out:** `speakers.txt` says whose folder is whose by NPC number (`7
+  mordea`), and each clip is an MP3 named by a hash of the line it speaks. That's how the game
+  finds the clip for a line; nothing else is needed to add a character.
+
 ## What works
 
 Nearly the whole game: the world and everything in it, the scripts (conversations, quests,
@@ -455,6 +474,7 @@ How the pieces fit and where to add things: [ARCHITECTURE.md](ARCHITECTURE.md).
 - Book text is set in **EB Garamond** by Georg Duffner, and readable speech in **Atkinson
   Hyperlegible** by the Braille Institute (both SIL Open Font License;
   [crates/u8view/assets/OFL.txt](crates/u8view/assets/OFL.txt)).
+- The voice packs' voices were made with **ElevenLabs**.
 - Ultima VIII: Pagan was made by Origin Systems. Ultima is a trademark of Electronic Arts. This
   is an unofficial fan project, not affiliated with or endorsed by Electronic Arts.
 
