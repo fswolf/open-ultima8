@@ -494,3 +494,29 @@ fn a_walker_turns_before_stepping_and_stands_at_the_end() {
     let spot = u8engine::geom::dir_towards(to.0 - it.x, to.1 - it.y) as usize;
     assert_eq!(seen[4..], [(stand, spot)], "stands at the end facing the spot: {seen:?}");
 }
+
+/// In combat, advancing into a wall (Mythran's house, its wall at y 2132): the advance is
+/// unstoppable, so it plays on where he is, every frame of it, weapon and all, and he stays put
+/// (ANIMPRIM.C: an unstoppable frame that can't move still shows). DOS, seen in DOSBox at this
+/// wall: he steps on the spot. Before, each advance failed at its first blocked frame and only
+/// the weapon bobbed, between the advance's first frame and the stance.
+#[test]
+#[ignore]
+fn advancing_into_a_wall_steps_on_the_spot() {
+    let Some(mut g) = saved(10) else { return };
+    g.put_avatar(8, (2805, 2200, 0));
+    g.avatar.as_mut().unwrap().dir = 0;
+    g.update(1.0 / 30.0, &Input { combat: true, ..Input::default() });
+    play(&mut g, Input::default(), 60);
+    play(&mut g, Input { dir: Some(0), ..Input::default() }, 30); // (up to the wall)
+    let p = at(&g);
+    assert!((2100..=2150).contains(&p.1), "by the wall: {p:?}");
+    let mut frames = std::collections::BTreeSet::new();
+    for _ in 0..60 {
+        play(&mut g, Input { dir: Some(0), ..Input::default() }, 1);
+        assert_eq!(at(&g), p, "stays put");
+        assert_eq!(g.avatar.as_ref().unwrap().action(), action::ADVANCE, "advancing, not standing");
+        frames.insert(g.world.get(AVATAR).unwrap().frame);
+    }
+    assert!(frames.len() >= 5, "every frame of it: {frames:?}");
+}

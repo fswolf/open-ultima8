@@ -21,13 +21,15 @@ fn airborne(action: usize) -> bool {
     matches!(action, action::JUMP | action::RUNNING_JUMP | action::JUMP_UP | action::AIRWALK_JUMP)
 }
 
-/// Not standing on anything (up off the floor, if only a little): he falls. Climbing Classic,
-/// land under two opposite corners of his footprint (ANIMPRIM.C checkGravity).
+/// Not standing on anything where he is (up off the floor, if only a little, or with nothing
+/// but something above his feet): he falls. Climbing Classic, land under two opposite corners
+/// of his footprint, one of them at his feet (ANIMPRIM.C checkGravity, GRAVITY.C figureInfo);
+/// Enhanced, anything solid with its top at his feet.
 fn unsupported(gd: &GameData, world: &World) -> bool {
     let Some(it) = world.get(AVATAR) else { return false };
     match world.classic {
         true => !supported(world.land_support(gd, AVATAR, (it.x, it.y, it.z), true)),
-        false => world.floor_under(AVATAR).map_or(it.z > 0, |z| z < it.z),
+        false => !world.on_a_top(AVATAR),
     }
 }
 
@@ -201,6 +203,13 @@ impl Avatar {
         }
         dz = dz.max(-it.z);
         let here = (it.x, it.y, it.z);
+        // Stopped, the rest plays where he is; a frame on the ground tests his footing there, and
+        // unsupported, he falls from there (ANIMPRIM.C: stopMoving, checkGravity).
+        if j.stopped && f.flags & AnimFrame::ON_GROUND != 0 && unsupported(gd, world) {
+            self.stop();
+            self.drop = true;
+            return true;
+        }
         let to = match if (dx, dy, dz) == (0, 0, 0) { Way::To(here) } else { self.way(world, &mut j, &f, (dx, dy, dz)) }
         {
             Way::Blocked => {
@@ -246,8 +255,9 @@ impl Avatar {
     /// Where the frame's move (`d`) takes him: on the ground as walking does (up a step, down
     /// any way, over an edge (a careful step gets there only as the step over the edge he
     /// teetered at, or when nothing else would go: see `choose_move`)); a climb as its frames
-    /// say; in the air only if the way is clear (a standing jump, blocked, goes on where it is).
-    /// Blocked, the frame fails (ANIMPRIM.C: no sliding along what's in the way).
+    /// say; in the air only if the way is clear. Blocked, the frame fails (ANIMPRIM.C: no
+    /// sliding along what's in the way), but for an unstoppable action (a standing jump, an
+    /// advance or retreat into a wall), whose frames play on where he is.
     fn way(&self, world: &World, j: &mut Act, f: &AnimFrame, (dx, dy, dz): (i32, i32, i32)) -> Way {
         let Some(it) = world.get(AVATAR) else { return Way::Blocked };
         if climb(j.action) {
@@ -256,23 +266,24 @@ impl Avatar {
         if j.stopped {
             return Way::To((it.x, it.y, it.z));
         }
-        if !airborne(j.action) || f.flags & AnimFrame::ON_GROUND != 0 {
-            return match world.try_move(AVATAR, dx, dy) {
+        let way = if !airborne(j.action) || f.flags & AnimFrame::ON_GROUND != 0 {
+            match world.try_move(AVATAR, dx, dy) {
                 Some(p) if p.2 >= it.z - STEP => Way::To(p),
                 Some(_) => world.try_move_air(AVATAR, dx, dy, 0).map_or(Way::Blocked, Way::Over),
                 None => Way::Blocked,
-            };
-        }
-        let clear = ((dx, dy) == (0, 0) || world.ground_below(AVATAR, dx, dy))
-            .then(|| world.try_move_air(AVATAR, dx, dy, dz))
-            .flatten();
-        match clear {
-            Some(p) => Way::To(p),
-            None if j.flags & UNSTOPPABLE != 0 => {
+            }
+        } else {
+            let clear = ((dx, dy) == (0, 0) || world.ground_below(AVATAR, dx, dy))
+                .then(|| world.try_move_air(AVATAR, dx, dy, dz))
+                .flatten();
+            clear.map_or(Way::Blocked, Way::To)
+        };
+        match way {
+            Way::Blocked if j.flags & UNSTOPPABLE != 0 => {
                 j.stopped = true;
                 Way::To((it.x, it.y, it.z))
             }
-            None => Way::Blocked,
+            way => way,
         }
     }
 
@@ -294,9 +305,10 @@ impl Avatar {
         self.drop = unsupported(gd, world);
     }
 
-    /// The action's done: the other foot leads next (walking); down on whatever is underneath
-    /// after a jump or a climb, or more than a step over it, falling; climbing Classic, falling
-    /// from anywhere not supported (ANIMPRIM.C checkGravity, GRAVITY.C); on to the next.
+    /// The action's done: the other foot leads next (walking); after a jump, on something at his
+    /// feet or falling from there; after a climb, down on whatever is underneath, or more than a
+    /// step over it, falling; climbing Classic, falling from anywhere not supported (ANIMPRIM.C
+    /// checkGravity, GRAVITY.C); on to the next.
     fn finish(&mut self, gd: &GameData, world: &mut World, j: Act) {
         if crate::world::two_step(j.flags) {
             self.first = !self.first;
@@ -304,7 +316,13 @@ impl Avatar {
         if j.action == action::STAND_UP {
             self.down = false;
         }
-        if airborne(j.action) || climb(j.action) {
+        if airborne(j.action) && unsupported(gd, world) {
+            // (Where the jump left him: on something at his feet, or he falls from there.)
+            self.stop();
+            self.drop = true;
+            return;
+        }
+        if climb(j.action) {
             let Some(mut it) = world.get(AVATAR) else { return };
             match world.floor_under(AVATAR) {
                 Some(z) if z >= it.z - STEP => {

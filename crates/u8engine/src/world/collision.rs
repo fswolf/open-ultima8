@@ -416,6 +416,18 @@ impl World {
             .any(|p| p.physical() && p.underfoot() && p.bounds().overlaps_xy(&a) && p.z1 <= a.z0 + STEP)
     }
 
+    /// Is `id` standing on something: a top exactly at its feet under it (or the ground, at 0)?
+    pub fn on_a_top(&self, id: ObjId) -> bool {
+        let Some(idx) = self.index(id) else { return false };
+        let a = self.entries[idx].bounds();
+        a.z0 <= 0
+            || self
+                .near(a.x0, a.y0, a.x1, a.y1)
+                .filter(|&i| i != idx)
+                .map(|i| &self.entries[i])
+                .any(|p| p.physical() && p.underfoot() && p.bounds().overlaps_xy(&a) && p.z1 == a.z0)
+    }
+
     /// Height `id` lands at: the highest surface under it no more than a step above its feet.
     pub fn floor_under(&self, id: ObjId) -> Option<i32> {
         let idx = self.index(id)?;
@@ -430,18 +442,19 @@ impl World {
     }
 
     /// The roof over `id`, as the original's camera finds it (CAMERA.C, find_new_roof): its own
-    /// footprint swept straight up from where it stands to z 250, and the first roof piece met
-    /// (its base). Only roofs count: not trees, walls or floors below its feet.
+    /// box swept straight up from where it stands to z 250, and the first roof piece met (its
+    /// base). The sweep meets only what's wholly above the box (MOTCHECK.ASM): not the flat roof
+    /// it stands on, nor a ridge beside it. Only roofs count, not trees, walls or floors.
     pub fn ceiling(&self, id: ObjId) -> Option<i32> {
         let me = self.entries.get(self.index(id)?)?.bounds();
         let height = me.z1 - me.z0;
         self.near(me.x0, me.y0, me.x1, me.y1)
             .map(|i| &self.entries[i])
             .filter(|p| {
-                p.present() && p.traits.roof && p.bounds().overlaps_xy(&me) && p.z1 > me.z0 && p.it.z < 250 + height
+                p.present() && p.traits.roof && p.bounds().overlaps_xy(&me) && p.it.z >= me.z1 && p.it.z < 250 + height
             })
-            .min_by_key(|p| ((p.it.z - me.z1).max(0), p.it.z))
             .map(|p| p.it.z)
+            .min()
     }
 
     /// Are `a` and `b` (or what they're in) on the same floor — no roof between them (one of

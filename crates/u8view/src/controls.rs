@@ -136,9 +136,8 @@ impl App {
             self.dirty |= std::mem::take(&mut self.stats_pressed);
         }
         if down && self.targeting.is_some() {
-            let id = self.thing_under_mouse();
-            self.end_targeting(id.unwrap_or(0));
             self.left_jumped = true; // (the release isn't a click)
+            self.pick_target();
             return;
         }
         if down && self.cheat.pick.is_some() {
@@ -207,6 +206,24 @@ impl App {
         let d = self.pointer().filter(|p| p.1 != mouse::Reach::Short).map(|p| mouse::facing(p.0))?;
         let a = self.game.avatar.as_ref()?;
         (self.pad_aim != Some(pad::Aim::Facing) && a.dir != d && !a.blocking()).then_some(d)
+    }
+
+    /// Is world-screen point `p` on the original's 320x200 screen, centred on the Avatar? Its
+    /// targeting pointer could reach no further (TARGGUMP.C: a click anywhere on that screen),
+    /// so neither can ours, however far the camera's moved or zoomed out.
+    pub(super) fn in_dos_view(&self, (x, y): (i32, i32)) -> bool {
+        let Some(a) = self.game.world.get(AVATAR) else { return false };
+        let (ax, ay) = u8render::project(a.x, a.y, a.z);
+        (ax - 160..ax + 160).contains(&x) && (ay - 100..ay + 100).contains(&y)
+    }
+
+    /// A pick with the targeting pointer: what's under it, if it's in reach (see
+    /// [`in_dos_view`](Self::in_dos_view)); else nothing happens and the pointer stays.
+    pub(super) fn pick_target(&mut self) {
+        if self.over_window() || self.in_dos_view(self.mouse_world()) {
+            let id = self.thing_under_mouse();
+            self.end_targeting(id.unwrap_or(0));
+        }
     }
 
     /// The player picked `id` with the targeting cursor (0: declined).
@@ -1024,6 +1041,42 @@ mod tests {
         a.command(Command::Keyring);
         tick(&mut a, 10);
         assert!(a.targeting.is_some(), "the keyring's asking what to open");
+    }
+
+    /// The targeting pointer reaches only what the original's 320x200 screen round the Avatar
+    /// shows (TARGGUMP.C), however far the camera's moved: a pick beyond does nothing and the
+    /// pointer stays; one on him is taken.
+    #[test]
+    #[ignore]
+    fn targeting_reaches_only_the_originals_screen() {
+        let Some(dir) = std::env::var("U8_DATA").ok().map(std::path::PathBuf::from) else { return };
+        let mut a = App::new(Game::open(&dir, Some(10), None).unwrap(), &dir);
+        (a.view.scale, a.view.mode) = (1, crate::view::Mode::Nearest);
+        let pack = a.game.backpack().expect("a backpack");
+        let ring = u8data::map::Item { shape: 79, ..Default::default() };
+        a.game.world.add_inside(&a.game.data, ring, pack);
+        a.command(Command::Keyring);
+        tick(&mut a, 10);
+        assert!(a.targeting.is_some(), "the keyring asks what to open");
+        let it = a.game.world.get(AVATAR).unwrap();
+        let (ax, ay) = u8render::project(it.x, it.y, it.z);
+        let at = |a: &mut App, (x, y): (i32, i32)| {
+            let ((ox, oy), _) = a.world_view();
+            let z = a.view.zoom as f64;
+            a.mouse = ((x as f64 - ox as f64 + 0.5) * z, (y as f64 - oy as f64 + 0.5) * z);
+        };
+        (a.view.zoom, a.view.zoom_to) = (1.0, 1.0);
+        a.view.cam = (ax as f32 + 300.0, ay as f32);
+        at(&mut a, (ax + 250, ay));
+        a.left_button(true);
+        a.left_button(false);
+        assert!(a.targeting.is_some(), "250 off to the side: out of reach, still asking");
+        at(&mut a, (ax + 150, ay - 90));
+        assert!(a.in_dos_view(a.mouse_world()), "inside the original's screen");
+        a.view.cam = (ax as f32, ay as f32);
+        at(&mut a, (ax, ay - 20));
+        a.left_button(true);
+        assert!(a.targeting.is_none(), "on him: taken");
     }
 
     /// The thing's held where it was grabbed (WORLD.C prePreDragItem): dropped in the pack, the

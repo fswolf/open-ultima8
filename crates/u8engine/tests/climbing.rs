@@ -326,3 +326,155 @@ fn wedged_while_sliding_he_drops() {
     }
     assert_ne!(here(&g), p, "and walks away");
 }
+
+/// Jumps into the castle's outer wall (map 40, its south side), both modes: a standing jump
+/// aimed up at the wall walk (as the mouse sends it: north-east, the pointer far, on the walk's
+/// floor at 136), stopped by the wall a frame after take-off, plays on in the air where it
+/// stopped only until its first frame on the ground, and there he falls (ANIMPRIM.C: stopMoving,
+/// checkGravity); a running jump into it comes down at once. Down on the floor within 2 seconds,
+/// and the held move button walks him away.
+#[test]
+#[ignore]
+fn a_jump_into_the_castle_wall_comes_down() {
+    use u8engine::avatar::Aim;
+    const NE: usize = 1;
+    const NW: usize = 7;
+    for classic in [true, false] {
+        for running in [false, true] {
+            let at = if running { (12295, 16033, 48) } else { (12319, 15993, 48) };
+            let Some(mut g) = put(classic, 40, at, if running { NW } else { NE }) else { return };
+            let walk = g.world.objects().find(|&id| {
+                g.world.get(id).is_some_and(|it| it.shape == 564 && (it.x, it.y, it.z) == (12799, 15871, 136))
+            });
+            let aim = Some(Aim { at: (12730, 15638, 136), on: walk.expect("the wall walk's floor") });
+            if running {
+                for t in 0..15 {
+                    tick(&mut g, Input { dir: Some(NW), run: true, jump: t == 14, ..Input::default() });
+                }
+            } else {
+                tick(&mut g, Input { dir: Some(NE), run: true, jump: true, aim, ..Input::default() });
+            }
+            let mut up = 0;
+            for _ in 0..60 {
+                tick(&mut g, Input::default());
+                let p = here(&g);
+                up = if p.2 > 48 || hanging(&g) { up + 1 } else { 0 };
+                let landing = g.world.get(AVATAR).is_some_and(|it| matches!(it.frame, 188 | 189));
+                assert!(!(landing && p.2 > 48), "classic {classic}, running {running}: landing in the air at {p:?}");
+            }
+            let p = here(&g);
+            assert_eq!((p.2, up), (48, 0), "classic {classic}, running {running}: down on the floor at {p:?}");
+            for _ in 0..30 {
+                tick(&mut g, Input { dir: Some(4), ..Input::default() });
+            }
+            assert_ne!(here(&g), p, "classic {classic}, running {running}: and walks away");
+        }
+    }
+}
+
+/// Map 7, a standing jump north into the cliff: up to 24 at y 16456 (its face), then down to 8,
+/// and he walks on.
+#[test]
+#[ignore]
+fn a_standing_jump_into_a_cliff_comes_down() {
+    for classic in [true, false] {
+        let Some(mut g) = put(classic, 7, (13791, 16560, 8), N) else { return };
+        tick(&mut g, Input { dir: Some(N), jump: true, ..Input::default() });
+        let mut seen = vec![];
+        for _ in 0..60 {
+            tick(&mut g, Input::default());
+            seen.push(here(&g));
+        }
+        let top = *seen.iter().max_by_key(|p| p.2).unwrap();
+        assert_eq!((top.1, top.2), (16456, 24), "classic {classic}: up to the cliff's face");
+        assert_eq!(seen.last().unwrap().2, 8, "classic {classic}: down again");
+        let p = here(&g);
+        for _ in 0..30 {
+            tick(&mut g, Input { dir: Some(S), ..Input::default() });
+        }
+        assert_ne!(here(&g), p, "classic {classic}: and walks on");
+    }
+}
+
+/// Random runs, walks and jumps (aimed at tops nearby, as the mouse aims them) along the castle's
+/// outer wall (map 40), 20,000 ticks in each mode: never left up off a floor without falling or
+/// hanging. Still and up off the floor more than 10 ticks fails; but for a standing jump stopped
+/// in the air, whose frames play on there until the first on the ground (ANIMPRIM.C): its ten
+/// frames in the air, so up to 24 ticks inside a jump (playing on to its end, it was 30).
+#[test]
+#[ignore]
+fn random_play_by_the_castle_wall_never_leaves_him_up() {
+    use u8data::typeflag::flag;
+    use u8engine::avatar::Aim;
+    for classic in [true, false] {
+        let Some(mut g) = put(classic, 40, (12319, 15993, 48), N) else { return };
+        let tops: Vec<_> = g
+            .world
+            .objects()
+            .filter_map(|id| Some((id, g.world.get(id)?)))
+            .filter(|(_, it)| it.z > 0 && g.data.typeflags.get(it.shape).has(flag::LAND | flag::SOLID))
+            .map(|(id, it)| {
+                let (xd, yd, zd) = g.data.typeflags.get(it.shape).dims();
+                (id, (it.x - xd / 2, it.y - yd / 2, it.z + zd))
+            })
+            .collect();
+        // Spots on the grass by the outer wall's south and north sides, facing it.
+        let spots = [
+            (12319, 15993, 48, N),
+            (13151, 15993, 48, N),
+            (14495, 15993, 48, N),
+            (10271, 2039, 48, S),
+            (11231, 1975, 48, S),
+            (12159, 2039, 48, S),
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let (mut t, mut still, mut in_jump, mut last) = (0, 0, 0, (0, 0, 0));
+        while t < 20_000 {
+            if t % 1500 == 0 {
+                let (x, y, z, d) = spots[rnd(spots.len() as u64) as usize];
+                g.put_avatar(40, (x, y, z));
+                g.avatar.as_mut().unwrap().dir = d;
+            }
+            let dir = rnd(8) as usize;
+            let (run, careful) = (rnd(2) == 0, rnd(5) == 0);
+            let (len, jump_at) = (5 + rnd(40) as i32, rnd(30) as i32);
+            let p = here(&g);
+            let near: Vec<_> =
+                tops.iter().filter(|(_, a)| (a.0 - p.0).abs() < 300 && (a.1 - p.1).abs() < 300 && a.2 > p.2).collect();
+            let aim = (!near.is_empty() && rnd(2) == 0).then(|| {
+                let (on, at) = *near[rnd(near.len() as u64) as usize];
+                Aim { at, on }
+            });
+            let held = rnd(2) == 0;
+            // Half the time a standing jump: still first, then one the way he faces.
+            let standing = rnd(2) == 0;
+            let facing = g.avatar.as_ref().unwrap().dir;
+            for k in 0..len + 60 {
+                let moving = !standing && (k < len || (held && k < len + 30));
+                let jump = if standing { k == len } else { k == jump_at };
+                let way = if standing && (k == len || (held && k > len && k < len + 30)) { Some(facing) } else { None };
+                let i = Input { dir: way.or(moving.then_some(dir)), run, careful, jump, aim, ..Input::default() };
+                tick(&mut g, i);
+                t += 1;
+                let (it, a) = (g.world.get(AVATAR).unwrap(), g.avatar.as_ref().unwrap());
+                let q = (it.x, it.y, it.z);
+                let up = q.2 > 0 && g.world.floor_under(AVATAR) != Some(q.2) && !a.hanging();
+                let jumping = a.busy() && a.action() == u8data::anim::action::JUMP;
+                still = if q == last && up && !jumping { still + 1 } else { 0 };
+                in_jump = if jumping && up { in_jump + 1 } else { 0 };
+                assert!(
+                    still <= 10 && in_jump <= 24,
+                    "classic {classic}, tick {t}: left up at {q:?}, floor {:?}",
+                    g.world.floor_under(AVATAR)
+                );
+                last = q;
+            }
+        }
+    }
+}

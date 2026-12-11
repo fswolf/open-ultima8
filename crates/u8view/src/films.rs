@@ -140,3 +140,48 @@ impl Showing {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use u8engine::{avatar::Input, usecode::UiEvent};
+
+    /// Into the Black Gate (map 43, where the end plate puts it): its script fades the world to
+    /// black and plays the ending. The film, then the menu after it, show in their own colours,
+    /// not under that black.
+    #[test]
+    #[ignore]
+    fn the_ending_is_not_left_black() {
+        let Some(dir) = std::env::var("U8_DATA").ok().map(std::path::PathBuf::from) else { return };
+        let Ok(g) = Game::open(&dir, Some(2), None) else { return };
+        let mut a = App::new(g, &dir);
+        a.game.put_avatar(43, (16277, 16656, 24));
+        let it = u8data::map::Item { shape: 685, x: 16177, y: 16656, z: 24, ..Default::default() };
+        let gate = {
+            let Game { world, data, .. } = &mut a.game;
+            world.add(data, it, true)
+        };
+        a.game.trigger_with(gate, u8engine::usecode::event::GOT_HIT, &[1u16.to_le_bytes(), [0, 0]].concat());
+        let fade = |a: &App| a.game.scripts.as_ref().unwrap().vm.fade.rows();
+        let plain = u8engine::fade::Fade::default().rows();
+        for _ in 0..300 {
+            if a.film.is_some() {
+                break;
+            }
+            a.game.update(1.0 / 30.0, &Input::default());
+            for e in a.game.take_events() {
+                match e {
+                    UiEvent::Bark { pid, .. } => a.game.vm().unwrap().finish(pid, 0),
+                    e => a.event(e),
+                }
+            }
+        }
+        assert!(a.film.is_some(), "the ending film plays");
+        assert_eq!(fade(&a), plain, "in its own colours");
+        while a.film.is_some() {
+            a.tick_film(0.1);
+        }
+        assert!(a.menu_open(), "then the menu");
+        assert_eq!(fade(&a), plain, "not black either");
+    }
+}

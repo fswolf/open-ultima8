@@ -854,3 +854,45 @@ fn enhanced_bags_take_only_what_they_hold() {
         assert_eq!(g.move_item(candle, into), Ok(()), "T16: {n} in, holding {before}");
     }
 }
+
+/// The recall item's own script (RECALL 833) refuses inside Daemon's Crag (map 14), at the
+/// Pentagram (43) and on maps 44 to 47 and 62, with the fail sound (0x7c); elsewhere, the Crag's
+/// outside (12) too, it asks where to.
+#[test]
+#[ignore]
+fn the_recall_item_fails_where_its_script_says() {
+    use u8engine::usecode::UiEvent;
+    for (map, works) in [
+        (14u16, false),
+        (43, false),
+        (44, false),
+        (45, false),
+        (46, false),
+        (47, false),
+        (62, false),
+        (12, true),
+        (39, true),
+    ] {
+        let Some(mut g) = saved(10) else { return };
+        g.put_avatar(map, (0, 0, 0));
+        let pack = g.backpack().unwrap();
+        let it = u8data::map::Item { shape: 833, ..Default::default() };
+        let recall = {
+            let Game { world, data, .. } = &mut g;
+            world.add_inside(data, it, pack)
+        };
+        g.trigger(recall, u8data::usecode::event::USE);
+        let (mut asked, mut failed) = (false, false);
+        for _ in 0..20 {
+            g.update(1.0 / 30.0, &Input::default());
+            for e in g.take_events() {
+                match e {
+                    UiEvent::Sfx { sfx: 0x7c, .. } => failed = true,
+                    UiEvent::Bark { text, .. } => asked |= text.contains("destination"),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!((asked, failed), (works, !works), "map {map}");
+    }
+}

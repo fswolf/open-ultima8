@@ -302,6 +302,24 @@ fn the_hourglass_turns_by_its_script_and_still_things_stay_still() {
     assert!(moved < 20, "{moved} things without an animation changed frame");
 }
 
+/// Standing on a roof in Tenebrae: on a flat roof square (shape 412, no height) and on a ridge
+/// beam over a wall (648), neither that piece nor the slope beside him is a roof over him (the
+/// original's sweep meets only what's wholly above him), so nothing is cut away. DOS, seen in
+/// DOSBox on the square: the whole roof shows with him on it.
+#[test]
+#[ignore]
+fn standing_on_a_roof_cuts_nothing_away() {
+    let Some(mut g) = saved(10) else { return };
+    g.put_avatar(39, (0, 0, 0));
+    for at in [(17247, 3039, 88), (15199, 7983, 144), (15247, 7983, 144)] {
+        let a = g.world.get(AVATAR).unwrap();
+        let Game { world, data, .. } = &mut g;
+        world.set(data, AVATAR, u8data::map::Item { x: at.0, y: at.1, z: at.2, ..a });
+        assert_eq!(g.world.floor_under(AVATAR), Some(at.2), "on the roof at {at:?}");
+        assert!(g.world.ceiling(AVATAR).is_none_or(|c| c > at.2), "no roof cut at his feet at {at:?}");
+    }
+}
+
 #[test]
 #[ignore]
 fn trees_overhead_dont_cut_the_view_away_but_roofs_do() {

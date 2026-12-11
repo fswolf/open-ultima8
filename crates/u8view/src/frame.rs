@@ -196,6 +196,11 @@ impl App {
                 }
                 self.settings.finished = true;
                 self.settings.save();
+                // The gate's script left the world faded to black; the film and the menu after
+                // it set their own palettes (FLICPLAY.C playEndgame), so that fade goes.
+                if let Some(s) = &mut self.game.scripts {
+                    s.vm.fade = Default::default();
+                }
                 self.start_film(films::Which::Endgame, films::After::Menu);
             }
             UiEvent::OpenGump { item, gump } => {

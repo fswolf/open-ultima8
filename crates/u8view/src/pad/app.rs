@@ -138,11 +138,10 @@ impl crate::App {
                 }
             }
             Act::Use if !self.ui_blocking() => {
-                let id = self.thing_under_mouse();
-                match (self.targeting.is_some(), id) {
-                    (true, _) => self.end_targeting(id.unwrap_or(0)),
-                    (false, Some(id)) => self.use_thing(id),
-                    _ => {}
+                if self.targeting.is_some() {
+                    self.pick_target();
+                } else if let Some(id) = self.thing_under_mouse() {
+                    self.use_thing(id);
                 }
             }
             Act::Home => {
