@@ -2,7 +2,7 @@
 //! of every school's magic — Necromancy's keys, reagents and ready spells, Theurgy's foci,
 //! charged Sorcery foci and their reagents, Thaumaturgy's reagents, the scrolls — and the recall
 //! item, whose script takes the Avatar to the game's main places (and so do [`PLACES`] here),
-//! with the story flags those need. `vm.cheats` adds the original's developers' menu.
+//! with the story flags those need. `vm.dev_menu` opens the original's developers' menu.
 //! `u8tool <data> kit` writes it as a save.
 use crate::{game::Game, world::AVATAR};
 use u8data::map::Item;

@@ -256,6 +256,11 @@ impl App {
                 if !self.game.world.same_floor(AVATAR, *item) {
                     return None; // (not heard from another storey)
                 }
+                // A voice pack's clip for the speaker, if it has one; else the game's own lines.
+                let name = self.game.scripts.as_ref().map_or("", |s| s.vm.avatar_name.as_str());
+                if let Some(p) = a.voices_on.then(|| self.voices.clip(*item, text, name)).flatten() {
+                    return a.speak_clip(&p, *item);
+                }
                 return a.speak(shape, text, *item);
             }
             _ => {}

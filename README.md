@@ -345,12 +345,10 @@ please [report it](../../issues).
 <details>
 <summary><b>Testing and cheats</b></summary>
 
-**Settings → Game → Cheats** turns on the original developers' own cheat menu: click the Avatar to create
-items, cast any spell, set the time, jump ahead in the story.
-
-With cheats on, **`** opens the cheat panel, the original's own debugging window:
+**Settings → Game → Cheats** turns on the cheat panel: **`** opens it, the original's own debugging window:
 - **Avatar:** the Hackmover (move and use anything, at any distance), toughness (normal, can't die,
-  can't be hurt), strength, dexterity, intelligence, restore, die.
+  can't be hurt), strength, dexterity, intelligence, restore, die, and the original developers' own
+  menu (create items, cast any spell, set the time, jump ahead in the story).
 - **Teleport:** to any NPC by number, to any place (X, Y, Z, map), to a map's teleport egg.
 - **People:** set someone on someone, send someone somewhere (both picked with the pointer), make a
   monster, end every fight nearby, see and change anyone's stats.

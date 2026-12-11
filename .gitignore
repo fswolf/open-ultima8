@@ -6,3 +6,4 @@
 /Claude outputs/
 *.wav
 /publish-github.sh
+voice-lines.json

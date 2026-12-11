@@ -29,6 +29,8 @@ struct Voice {
     /// Script-set volume (0–1) and placement gains (left, right).
     volume: f32,
     gain: [f32; 2],
+    /// A voice pack's line: the other sounds are turned down while it plays.
+    ducks: bool,
 }
 
 #[derive(Default)]
@@ -38,6 +40,8 @@ struct Mixer {
     next: Option<Vec<music::Event>>,
     voices: Vec<Voice>,
     sfx_gain: f32,
+    /// How far the other sounds are turned down for a voice pack's line (0 to 1, eased).
+    ducked: f32,
 }
 
 impl Mixer {
@@ -54,8 +58,12 @@ impl Mixer {
             }
             None => l.iter_mut().chain(r.iter_mut()).for_each(|v| *v = 0.0),
         }
-        let g = self.sfx_gain;
+        // (Eased over about a tenth of a second, a callback's worth at a time.)
+        let want = self.voices.iter().any(|v| v.ducks) as u8 as f32;
+        self.ducked += (want - self.ducked).clamp(-0.1, 0.1);
+        let (g, ducked) = (self.sfx_gain, self.ducked);
         self.voices.retain_mut(|v| {
+            let g = if v.ducks { g } else { g * (1.0 - DUCK * ducked) };
             let n = v.pcm.len();
             for (a, b) in l.iter_mut().zip(r.iter_mut()) {
                 if v.pos >= n as f64 {
@@ -107,6 +115,11 @@ impl Bank {
 /// effects at half (ScummVM's AudioProcess: 0xff against 0x80), so a fireplace drowns out
 /// everything near it; Ryan finds them far too loud there and here.
 const AMBIENT: f32 = 0.25;
+/// While a voice pack's line plays, the other sounds are turned down by this much (to about a
+/// third), so wind or a fire doesn't drown it out.
+const DUCK: f32 = 0.65;
+/// A voice pack's clips are evened out to this loudest point (their own levels vary by voice).
+const CLIP_PEAK: f32 = 0.8;
 
 /// The music volume's step, in the settings and on the keys (9 and 0).
 pub const VOLUME_STEP: f32 = 0.05;
@@ -157,6 +170,8 @@ pub struct Audio {
     pub sfx_on: bool,
     /// Footsteps heard (Settings: Footsteps).
     pub steps_on: bool,
+    /// People's lines spoken from a voice pack (Settings: Voices).
+    pub voices_on: bool,
     /// A SoundFont was found (music can play).
     pub music_ready: bool,
     /// Fighting (or dead): the combat music holds, the game's songs wait.
@@ -225,6 +240,7 @@ impl Audio {
             effects,
             sfx_on: true,
             steps_on: true,
+            voices_on: true,
             sfx_volume: HashMap::new(),
             ambience: 1.0,
             speech: HashMap::new(),
@@ -379,7 +395,7 @@ impl Audio {
         }
         // (Placed from the start: a far drip doesn't tick at full volume for a frame.)
         let gain = at.map_or([1.0; 2], |(vol, pan)| gain(vol, pan));
-        mix.voices.push(Voice { kind: Kind::Sfx(sfx), item, pcm, pos: 0.0, step, looping, volume, gain });
+        mix.voices.push(Voice { kind: Kind::Sfx(sfx), item, pcm, pos: 0.0, step, looping, volume, gain, ducks: false });
     }
 
     pub fn stop_sfx(&mut self, sfx: u16, item: Option<ObjId>) {
@@ -463,8 +479,32 @@ impl Audio {
             looping: false,
             volume: 1.2,
             gain: [1.0; 2],
+            ducks: false,
         };
         mix.voices.push(voice);
+        Some(secs)
+    }
+
+    /// Speak a voice pack's clip (an MP3) for a bark by `item`, the other sounds turned down
+    /// meanwhile. Returns how long it lasts.
+    pub fn speak_clip(&mut self, path: &std::path::Path, item: ObjId) -> Option<f32> {
+        let (pcm, rate) = decode_mp3(path)?;
+        let secs = pcm.len() as f32 / rate as f32;
+        let step = rate as f64 / self.rate as f64;
+        let mut mix = self.mixer();
+        mix.voices.retain(|v| v.kind != Kind::Speech);
+        let pcm = Arc::new(pcm);
+        mix.voices.push(Voice {
+            kind: Kind::Speech,
+            item,
+            pcm,
+            pos: 0.0,
+            step,
+            looping: false,
+            volume: 1.0,
+            gain: [1.0; 2],
+            ducks: true,
+        });
         Some(secs)
     }
 
@@ -475,7 +515,27 @@ impl Audio {
         let mut mix = self.mixer();
         mix.voices.retain(|v| v.kind != Kind::Speech);
         let gain = [1.0; 2];
-        mix.voices.push(Voice { kind: Kind::Speech, item: 0, pcm, pos: 0.0, step, looping: false, volume: 1.2, gain });
+        mix.voices.push(Voice {
+            kind: Kind::Speech,
+            item: 0,
+            pcm,
+            pos: 0.0,
+            step,
+            looping: false,
+            volume: 1.2,
+            gain,
+            ducks: false,
+        });
+    }
+
+    /// Speech moved on by a click: on to the next page's words in the line (seconds in), or
+    /// the line over.
+    pub fn skip_speech(&mut self, s: crate::ui::Skip) {
+        let crate::ui::Skip::Page(at) = s else { return self.stop_speech() };
+        let rate = self.rate as f64;
+        for v in self.mixer().voices.iter_mut().filter(|v| v.kind == Kind::Speech) {
+            v.pos = v.pos.max(at as f64 * rate * v.step);
+        }
     }
 
     pub fn stop_speech(&mut self) {
@@ -486,6 +546,47 @@ impl Audio {
     pub fn hush(&mut self) {
         self.mixer().voices.clear();
     }
+}
+
+/// An MP3, mixed down to one channel: its samples and rate.
+fn decode_mp3(path: &std::path::Path) -> Option<(Vec<f32>, u32)> {
+    use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, errors::Error, io::MediaSourceStream};
+    let file = std::fs::File::open(path).ok()?;
+    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = symphonia::core::probe::Hint::new();
+    hint.with_extension("mp3");
+    let probed =
+        symphonia::default::get_probe().format(&hint, stream, &Default::default(), &Default::default()).ok()?;
+    let mut format = probed.format;
+    let track = format.default_track()?;
+    let (id, mut rate) = (track.id, track.codec_params.sample_rate.unwrap_or(44_100));
+    let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).ok()?;
+    let mut pcm = vec![];
+    while let Ok(packet) = format.next_packet() {
+        if packet.track_id() != id {
+            continue;
+        }
+        let buf = match decoder.decode(&packet) {
+            Ok(b) => b,
+            Err(Error::DecodeError(_)) => continue, // (a bad frame: skipped)
+            Err(_) => break,
+        };
+        let spec = *buf.spec();
+        let n = spec.channels.count().max(1);
+        rate = spec.rate;
+        let mut samples = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
+        samples.copy_interleaved_ref(buf);
+        pcm.extend(samples.samples().chunks(n).map(|f| f.iter().sum::<f32>() / n as f32));
+    }
+    even_out(&mut pcm);
+    (!pcm.is_empty()).then_some((pcm, rate))
+}
+
+/// A clip at one loudness: its loudest point at [`CLIP_PEAK`], a quiet one raised at most 4 times.
+fn even_out(pcm: &mut [f32]) {
+    let peak = pcm.iter().fold(0f32, |m, s| m.max(s.abs()));
+    let k = (CLIP_PEAK / peak.max(1e-6)).min(4.0);
+    pcm.iter_mut().for_each(|s| *s *= k);
 }
 
 fn norm(s: &str) -> String {
@@ -554,6 +655,7 @@ mod tests {
             looping,
             volume: 1.0,
             gain: [1.0, 0.5],
+            ducks: false,
         }
     }
 
@@ -569,6 +671,41 @@ mod tests {
         m.voices.push(voice(vec![0.25], 1.0, true));
         m.render(&mut l, &mut r);
         assert!(l.iter().all(|&v| v == 0.25) && m.voices.len() == 1, "a loop keeps going");
+    }
+
+    /// A voice pack's line turns the other sounds (wind on the docks) down to about a third,
+    /// eased in, and back up once it's over; the line itself isn't turned down.
+    #[test]
+    fn a_voice_line_turns_the_rest_down() {
+        let mut m = Mixer { sfx_gain: 1.0, ..Default::default() };
+        m.voices.push(voice(vec![1.0], 1.0, true)); // (the wind)
+        let line = Voice { ducks: true, volume: 0.0, ..voice(vec![1.0; 40], 1.0, false) };
+        m.voices.push(line);
+        let (mut l, mut r) = (vec![0.0; 4], vec![0.0; 4]);
+        m.render(&mut l, &mut r);
+        assert!((l[0] - (1.0 - DUCK * 0.1)).abs() < 1e-6, "eased in: {}", l[0]);
+        for _ in 0..9 {
+            m.render(&mut l, &mut r);
+        }
+        assert!((l[0] - (1.0 - DUCK)).abs() < 1e-6, "about a third: {}", l[0]);
+        for _ in 0..11 {
+            m.render(&mut l, &mut r); // (the line's 40 samples are over)
+        }
+        assert!(m.voices.len() == 1 && (l[0] - 1.0).abs() < 1e-6, "back up: {}", l[0]);
+    }
+
+    /// Every clip comes out at one loudness, a quiet one raised (at most 4 times).
+    #[test]
+    fn clips_are_evened_out() {
+        let peak = |pcm: &[f32]| pcm.iter().fold(0f32, |m, s| m.max(s.abs()));
+        for quiet in [0.29, 0.71] {
+            let mut pcm = vec![0.1, -quiet, 0.2];
+            even_out(&mut pcm);
+            assert!((peak(&pcm) - CLIP_PEAK).abs() < 1e-6, "{quiet} -> {pcm:?}");
+        }
+        let mut whisper = vec![0.05, -0.1];
+        even_out(&mut whisper);
+        assert!((peak(&whisper) - 0.4).abs() < 1e-6, "a whisper only raised 4 times");
     }
 
     #[test]

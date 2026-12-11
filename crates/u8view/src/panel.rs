@@ -24,6 +24,8 @@ pub enum Setting {
     Effects,
     /// Footsteps on or off.
     Footsteps,
+    /// People's lines spoken (a voice pack) or not.
+    Voices,
     /// Background sounds' level (fires, drips, fountains).
     Ambience,
     Buttons,
@@ -60,7 +62,7 @@ pub const ON_TAB: [&[Setting]; 4] = {
     use Setting::*;
     [
         &[Upscaler, Scale, Zoom, Fullscreen, Brightness, ColourFix, SmoothCamera, FrameTime],
-        &[Music, Volume, Song, Effects, Footsteps, Ambience],
+        &[Music, Volume, Song, Effects, Footsteps, Voices, Ambience],
         &[Buttons, Pad, PadSpeed, Deadzone, SwapSticks, TouchButtons],
         &[
             TextStyle, SpeechFont, SpeechSize, Cutaway, Roofs, Follow, Climbing, Containers, Cheats, Restored, Discord,
@@ -497,7 +499,7 @@ mod tests {
         for (i, s) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(s), "{s:?} twice");
         }
-        assert_eq!(all.len(), 33);
+        assert_eq!(all.len(), 34);
     }
 
     /// The keys: up and down choose, left and right change (stopping at the ends), Enter goes on

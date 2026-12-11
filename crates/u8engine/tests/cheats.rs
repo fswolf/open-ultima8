@@ -116,3 +116,37 @@ fn the_hackmover_moves_anything_anywhere() {
     g.hackmover = false;
     assert!(g.can_pick_up(far).is_err(), "out of reach without it");
 }
+
+/// The original developers' menu (the Avatar's look script, behind avatarCanCheat) opens only
+/// when the cheat panel asks for it, once: clicking the Avatar is an ordinary look.
+#[test]
+#[ignore]
+fn the_developers_menu_opens_only_from_the_panel() {
+    use u8engine::usecode::UiEvent;
+    let Some(mut g) = saved(10) else { return };
+    let mut menu = |g: &mut Game| {
+        g.look(AVATAR);
+        let mut asked = None;
+        for _ in 0..30 {
+            g.update(1.0 / 30.0, &Input::default());
+            for e in g.take_events() {
+                match e {
+                    UiEvent::Ask { pid, options, .. } => {
+                        asked = Some(options.clone());
+                        g.vm().unwrap().answer(pid, &options, options.len() - 1);
+                        // (Done)
+                    }
+                    UiEvent::Bark { pid, .. } => g.vm().unwrap().finish(pid, 0),
+                    _ => {}
+                }
+            }
+        }
+        asked
+    };
+    assert_eq!(menu(&mut g), None, "an ordinary look");
+    g.vm().unwrap().dev_menu = true;
+    let options = menu(&mut g).expect("the developers' menu");
+    assert!(options.first().is_some_and(|o| o.starts_with("Demo")), "{options:?}");
+    assert!(!g.vm().unwrap().dev_menu, "asked once");
+    assert_eq!(menu(&mut g), None, "and then an ordinary look again");
+}

@@ -106,6 +106,14 @@ impl Words {
     }
 }
 
+/// What a click on speech did: turned to the next page (where its words start in the recorded
+/// line, seconds), or ended the line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Skip {
+    Page(f32),
+    Line,
+}
+
 enum Panel {
     Bark {
         pid: Pid,
@@ -113,8 +121,9 @@ enum Panel {
         img: Words,
         /// Game time this page stays up for.
         left: Duration,
-        /// The pages still to come, each with its time (long speech, as the original pages it).
-        more: VecDeque<(Words, Duration)>,
+        /// The pages still to come, each with its time (long speech, as the original pages it)
+        /// and where its words start in the recorded line (seconds; 0 without one).
+        more: VecDeque<(Words, Duration, f32)>,
         /// Where this page went, from the point over the speaker (see [`place_bark`]); it then
         /// moves with the speaker. None: not placed yet.
         off: Option<(i32, i32)>,
@@ -226,9 +235,9 @@ impl ScriptUi {
             UiEvent::Bark { pid, item, text } => {
                 let font = speech_font(item);
                 let mut pages: VecDeque<_> = self.bark_pages(font, text.trim(), pal, spoken).into();
-                let (img, left) = pages
-                    .pop_front()
-                    .unwrap_or_else(|| (Words::game(self.fonts.render_set(font, &[], pal, 0, false)), Duration::ZERO));
+                let (img, left, _) = pages.pop_front().unwrap_or_else(|| {
+                    (Words::game(self.fonts.render_set(font, &[], pal, 0, false)), Duration::ZERO, 0.0)
+                });
                 self.panels.push(Panel::Bark { pid, item, img, left, more: pages, off: None });
             }
             UiEvent::Ask { pid, options, .. } => {
@@ -278,7 +287,7 @@ impl ScriptUi {
     /// 3.2 s, 81 letters 4.2 s); in the modern one at least ~70 ms a letter to read it, up to
     /// 8 s. Recorded speech keeps each page up for its share of it (the last 0.3 s longer).
     /// In the readable type: the same, five lines a page as wide as its size lets them run.
-    fn bark_pages(&self, font: usize, text: &str, pal: &Palette, spoken: Option<f32>) -> Vec<(Words, Duration)> {
+    fn bark_pages(&self, font: usize, text: &str, pal: &Palette, spoken: Option<f32>) -> Vec<(Words, Duration, f32)> {
         let time = |n: u64| {
             let mut ms = 2900 + 16 * n;
             if self.style == Style::Modern {
@@ -298,7 +307,7 @@ impl ScriptUi {
             }
             for (lines, took) in set {
                 let img = f.render_outlined(&lines, 1, ink);
-                pages.push((Words { lines, ink: Some(ink), img, ss: 1 }, time(took.trim().len() as u64)));
+                pages.push((Words { lines, ink: Some(ink), img, ss: 1 }, time(took.trim().len() as u64), took.len()));
             }
         }
         let mut rest = text;
@@ -307,7 +316,7 @@ impl ScriptUi {
             // (At least a letter, so it always moves on; never inside a multi-byte one.)
             let used = (used.max(1)..=rest.len()).find(|&i| rest.is_char_boundary(i)).unwrap_or(rest.len());
             let n = rest[..used].trim().len() as u64;
-            pages.push((Words::game(self.fonts.render_set(font, &lines, pal, 0, false)), time(n)));
+            pages.push((Words::game(self.fonts.render_set(font, &lines, pal, 0, false)), time(n), used));
             rest = rest[used..].trim_start();
             if lines.is_empty() {
                 break;
@@ -316,7 +325,16 @@ impl ScriptUi {
         if let (Some(_), Some(last)) = (spoken, pages.last_mut()) {
             last.1 += Duration::from_millis(300);
         }
+        // (Each page's words start in the recorded line at their share of its length.)
+        let (all, mut before) = (pages.iter().map(|p| p.2).sum::<usize>().max(1), 0);
+        let s = spoken.unwrap_or(0.0);
         pages
+            .into_iter()
+            .map(|(w, t, n)| {
+                before += n;
+                (w, t, s * (before - n) as f32 / all as f32)
+            })
+            .collect()
     }
 
     /// Retire notices whose time is up (while the game is paused). True if any went.
@@ -339,7 +357,7 @@ impl ScriptUi {
                     return true;
                 }
                 match more.pop_front() {
-                    Some((next, t)) => (*img, *left, *off) = (next, t, None),
+                    Some((next, t, _)) => (*img, *left, *off) = (next, t, None),
                     None => vm.finish(*pid, 0),
                 }
                 !left.is_zero()
@@ -455,19 +473,19 @@ impl ScriptUi {
     }
 
     /// Clicking skips speech. Returns true if there was any.
-    pub fn skip_barks(&mut self, vm: &mut Vm) -> bool {
-        let mut used = false;
+    pub fn skip_barks(&mut self, vm: &mut Vm) -> Option<Skip> {
+        let mut used = None;
         self.panels.retain_mut(|p| match p {
             // Onto the next page, if there is one (ScummVM's BarkGump::onMouseDown).
             Panel::Bark { img, left, more, off, .. } if !more.is_empty() => {
-                (*img, *left) = more.pop_front().unwrap();
-                *off = None;
-                used = true;
+                let (next, t, at) = more.pop_front().unwrap();
+                (*img, *left, *off) = (next, t, None);
+                used = Some(Skip::Page(at));
                 true
             }
             Panel::Bark { pid, .. } => {
                 vm.finish(*pid, 0);
-                used = true;
+                used = used.or(Some(Skip::Line));
                 false
             }
             _ => true,

@@ -121,9 +121,11 @@ pub fn cast_grant_peace(c: &mut Ctx) -> u32 {
     0
 }
 
-/// Are the cheats on (the Avatar's look opens the developers' menu)?
+/// May the Avatar cheat? Only when the cheat panel just asked for the developers' menu (the
+/// Avatar's look then opens it), and once: clicking him is an ordinary look, and the opening holds
+/// him as in play.
 pub fn can_cheat(c: &mut Ctx) -> u32 {
-    c.vm.cheats as u32
+    std::mem::take(&mut c.vm.dev_menu) as u32
 }
 
 pub fn no(_: &mut Ctx) -> u32 {

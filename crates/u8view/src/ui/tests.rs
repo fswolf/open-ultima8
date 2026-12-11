@@ -77,14 +77,14 @@ fn speech_pages_and_stays_as_long_as_the_originals() {
     assert_eq!(short[0].0.img.h, 11, "one line");
     let long = "So many words that they won't fit in the speech box at once, it has to turn its page. ".repeat(4);
     let pages = ui.bark_pages(8, long.trim(), &pal, None);
-    assert!(pages.len() >= 2 && pages.iter().all(|(img, _)| img.img.h <= BARK_HEIGHT), "{}", pages.len());
+    assert!(pages.len() >= 2 && pages.iter().all(|(img, _, _)| img.img.h <= BARK_HEIGHT), "{}", pages.len());
     assert_eq!(pages[0].0.img.h, 4 * 10 + 11, "five lines, 10 apart");
     ui.push(UiEvent::Bark { pid: 1, item: 2, text: long.clone() }, &pal, None, None);
     let first = match &ui.panels[0] {
         Panel::Bark { more, .. } => more.len(),
         _ => panic!(),
     };
-    assert!(ui.skip_barks(&mut vm) && !ui.is_empty(), "a click turns the page");
+    assert!(matches!(ui.skip_barks(&mut vm), Some(Skip::Page(_))) && !ui.is_empty(), "a click turns the page");
     assert!(matches!(&ui.panels[0], Panel::Bark { more, .. } if more.len() == first - 1));
     // Esc leaves speech be (it's the menu, WORLD.C); "close all displays" puts it away.
     assert!(!ui.close(&mut vm, false) && !ui.is_empty(), "Esc: speech stays");
@@ -92,6 +92,13 @@ fn speech_pages_and_stays_as_long_as_the_originals() {
     // In the modern style a long page stays up long enough to read.
     ui.style = Style::Modern;
     assert!(ui.bark_pages(8, long.trim(), &pal, None)[0].1 > pages[0].1);
+    // With a recorded line (10 s), each page's words start at their share of it: a click onto
+    // the next page takes the line there.
+    let spoken = ui.bark_pages(8, long.trim(), &pal, Some(10.0));
+    let at: Vec<f32> = spoken.iter().map(|p| p.2).collect();
+    assert!(at[0] == 0.0 && at.windows(2).all(|w| w[0] < w[1]) && *at.last().unwrap() < 10.0, "{at:?}");
+    ui.push(UiEvent::Bark { pid: 1, item: 2, text: long.clone() }, &pal, Some(10.0), None);
+    assert_eq!(ui.skip_barks(&mut vm), Some(Skip::Page(at[1])), "onto page 2, where its words are said");
 }
 
 /// The original's replies: "@ answer" left to right 4 apart, a new row past 160 wide, rows
@@ -323,8 +330,8 @@ fn readable_speech_is_crisp_in_the_speakers_colour() {
     ui.set_speech(true, 1);
     let long = "So many words that they won't fit in the speech box at once, it has to turn its page. ".repeat(4);
     let pages = ui.bark_pages(7, long.trim(), &pal, None);
-    assert!(pages.len() >= 2 && pages.iter().all(|(w, _)| w.lines.len() <= 5 && w.ink == Some([48, 255, 48])));
-    let all: String = pages.iter().flat_map(|(w, _)| w.lines.clone()).collect::<Vec<_>>().join(" ");
+    assert!(pages.len() >= 2 && pages.iter().all(|(w, _, _)| w.lines.len() <= 5 && w.ink == Some([48, 255, 48])));
+    let all: String = pages.iter().flat_map(|(w, _, _)| w.lines.clone()).collect::<Vec<_>>().join(" ");
     assert_eq!(all.split_whitespace().count(), long.split_whitespace().count(), "no word lost between pages");
     // Drawn at 3 screen pixels a game pixel: set again at that resolution, smooth, ringed.
     ui.push(

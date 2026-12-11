@@ -40,7 +40,7 @@ impl App {
         if let Some(a) = &mut self.audio {
             a.change_volume(s.volume - a.volume);
             a.set_ambience(s.ambience);
-            (a.sfx_on, a.steps_on) = (s.effects, s.footsteps);
+            (a.sfx_on, a.steps_on, a.voices_on) = (s.effects, s.footsteps, s.voices);
             if !s.music {
                 a.music_off();
             }
@@ -83,18 +83,15 @@ impl App {
         };
         #[cfg(feature = "audio")]
         if let Some(a) = &self.audio {
-            (s.music, s.effects, s.footsteps, s.volume, s.ambience) =
-                (a.music_on(), a.sfx_on, a.steps_on, a.volume, a.ambience);
+            (s.music, s.effects, s.footsteps, s.voices, s.volume, s.ambience) =
+                (a.music_on(), a.sfx_on, a.steps_on, a.voices_on, a.volume, a.ambience);
         }
         s
     }
 
-    /// The game knows whether cheats and restored content are on, how the Avatar climbs and how
-    /// bags hold (a loaded game is told again).
+    /// The game knows whether restored content is on, how the Avatar climbs and how bags hold (a
+    /// loaded game is told again).
     pub(super) fn apply_game_options(&mut self) {
-        if let Some(s) = &mut self.game.scripts {
-            s.vm.cheats = self.cheats;
-        }
         self.game.restored.on = self.restored;
         self.game.set_classic_climbing(self.classic_climbing);
         self.game.set_classic_containers(self.classic_containers);
@@ -271,9 +268,11 @@ impl App {
             #[cfg(feature = "audio")]
             Footsteps => ("Footsteps", on(audio?.steps_on)),
             #[cfg(feature = "audio")]
+            Voices => ("Voices", if self.voices.any() { on(audio?.voices_on) } else { "No voice pack".into() }),
+            #[cfg(feature = "audio")]
             Ambience => ("Ambient sounds", tenths(audio?.ambience)),
             #[cfg(not(feature = "audio"))]
-            Music | Volume | Song | Effects | Footsteps | Ambience => {
+            Music | Volume | Song | Effects | Footsteps | Voices | Ambience => {
                 audio?;
                 return None;
             }
@@ -333,11 +332,12 @@ impl App {
             FrameTime => flip(&mut v.stats),
             Music => self.command(Command::MusicToggle),
             Effects => self.command(Command::SfxToggle),
-            Footsteps =>
+            Footsteps | Voices =>
             {
                 #[cfg(feature = "audio")]
-                if let Some(a) = &mut self.audio {
-                    a.steps_on = !a.steps_on;
+                if let Some(a) = self.audio.as_mut().filter(|_| s == Footsteps || self.voices.any()) {
+                    let on = if s == Footsteps { &mut a.steps_on } else { &mut a.voices_on };
+                    *on = !*on;
                 }
             }
             Song => self.command(if d < 0 { Command::MusicPrev } else { Command::MusicNext }),

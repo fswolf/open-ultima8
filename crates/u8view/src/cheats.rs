@@ -19,6 +19,7 @@ pub enum Cheat {
     Int,
     Restore,
     Die,
+    DevMenu,
     Npc,
     ToNpc,
     X,
@@ -63,7 +64,7 @@ pub enum Cheat {
 pub const ON_TAB: [&[Cheat]; 5] = {
     use Cheat::*;
     [
-        &[Hackmover, Hardiness, Str, Dex, Int, Restore, Die],
+        &[Hackmover, Hardiness, Str, Dex, Int, Restore, Die, DevMenu],
         &[Npc, ToNpc, X, Y, Z, Map, ToPlace, EggMap, Egg, ToEgg],
         &[SetOn, SendTo, Monster, MakeMonster, EndFights, Person, PStr, PDex, PInt, PHp, PMana],
         &[Weapons, Bombs, Armour, Thing, TShape, TQuality, TKind, TFlags],
@@ -246,6 +247,7 @@ impl App {
             Int => ("Intelligence".into(), n(me?.int as u32)),
             Restore => ("Restore hit points and mana".into(), go()),
             Die => ("Kill the Avatar".into(), go()),
+            DevMenu => ("The developers' menu".into(), go()),
             Npc => ("NPC number".into(), n(st.npc)),
             ToNpc => ("Go to that NPC".into(), go()),
             X => ("X".into(), n(st.place[0])),
@@ -427,6 +429,16 @@ impl App {
                         self.game.set_hardiness(Hardy::Immortal);
                     }
                 }
+                return;
+            }
+            DevMenu => {
+                // (The original's own, from the Avatar's look script: items, spells, the time,
+                // jumps ahead in the story.)
+                self.close_settings();
+                if let Some(s) = &mut self.game.scripts {
+                    s.vm.dev_menu = true;
+                }
+                self.game.look(AVATAR);
                 return;
             }
             ToNpc => match self.game.whereabouts(st.npc as ObjId) {

@@ -46,6 +46,8 @@ mod slider;
 mod touch;
 mod ui;
 mod view;
+#[cfg(feature = "audio")]
+mod voices;
 mod window;
 
 use anyhow::{anyhow, Result};
@@ -273,6 +275,9 @@ struct App {
     gaps: frame::Gaps,
     #[cfg(feature = "audio")]
     audio: Option<audio::Audio>,
+    /// A voice pack's recorded lines, if one is there.
+    #[cfg(feature = "audio")]
+    voices: voices::Voices,
     window: Option<Arc<Window>>,
     gpu: Option<gpu::Gpu>,
     error: Option<anyhow::Error>,
@@ -395,6 +400,8 @@ impl App {
             gaps: frame::Gaps::default(),
             #[cfg(feature = "audio")]
             audio: audio::Audio::new(data).map_err(|e| eprintln!("audio disabled: {e:#}")).ok(),
+            #[cfg(feature = "audio")]
+            voices: voices::Voices::find(data),
             window: None,
             gpu: None,
             error: None,

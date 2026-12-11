@@ -18,6 +18,8 @@ pub struct Settings {
     pub effects: bool,
     /// Footsteps heard.
     pub footsteps: bool,
+    /// People's lines spoken, where a voice pack has them.
+    pub voices: bool,
     /// 0–1.
     pub volume: f32,
     /// Background sounds (fires, drips, fountains), 0–1.
@@ -70,6 +72,7 @@ impl Default for Settings {
             music: true,
             effects: true,
             footsteps: true,
+            voices: true,
             volume: 0.5,
             ambience: 0.5,
             cutaway: true,
@@ -134,6 +137,7 @@ impl Settings {
                 "music" => s.music = on,
                 "effects" => s.effects = on,
                 "footsteps" => s.footsteps = on,
+                "voices" => s.voices = on,
                 "volume" => s.volume = v.parse::<f32>().map_or(s.volume, |x| x.clamp(0.0, 1.0)),
                 "ambience" => s.ambience = v.parse::<f32>().map_or(s.ambience, |x| x.clamp(0.0, 1.0)),
                 "cutaway" => s.cutaway = on,
@@ -171,7 +175,7 @@ impl Settings {
     pub fn to_text(&self) -> String {
         format!(
             "# Open Ultima8 settings (written by the game; edit while it isn't running)\n\
-             version = 2\nupscaler = {}\nscale = {}\nzoom = {:.2}\nclassic_text = {}\nmusic = {}\neffects = {}\nfootsteps = {}\nvolume = {:.2}\nambience = {:.1}\n\
+             version = 2\nupscaler = {}\nscale = {}\nzoom = {:.2}\nclassic_text = {}\nmusic = {}\neffects = {}\nfootsteps = {}\nvoices = {}\nvolume = {:.2}\nambience = {:.1}\n\
              cutaway = {}\nsmooth_camera = {}\nfullscreen = {}\nleft_handed = {}\ngamma = {:.1}\ncolour_fix = {}\ncheats = {}\nrestored = {}\nclimbing = {}\ncontainers = {}\n\
              discord = {}\ndata = {}\nfinished = {}\npad = {}\npad_speed = {:.1}\npad_deadzone = {:.2}\nswap_sticks = {}\ntouch_buttons = {}\nlanguage = {}\n\
              speech_font = {}\nspeech_size = {}\n",
@@ -182,6 +186,7 @@ impl Settings {
             self.music,
             self.effects,
             self.footsteps,
+            self.voices,
             self.volume,
             self.ambience,
             self.cutaway,
@@ -264,6 +269,7 @@ mod tests {
             classic_climbing: false,
             classic_containers: false,
             footsteps: false,
+            voices: false,
             speech_font: true,
             speech_size: 3,
             ..Default::default()

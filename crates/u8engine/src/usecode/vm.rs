@@ -105,9 +105,9 @@ pub struct Vm {
     pub clock: u32,
     /// Earthquake: the view shakes up to this many pixels (0: still).
     pub quake: u16,
-    /// The original's cheats are on: clicking the Avatar opens its developers' menu (item
-    /// creation, every spell, jumping ahead in the story…).
-    pub cheats: bool,
+    /// The cheat panel asked for the original developers' menu: the next `avatarCanCheat` says
+    /// yes (the Avatar's look then opens it), once. Clicking the Avatar is an ordinary look.
+    pub dev_menu: bool,
     /// How many spawned processes deep [`run_now`](Self::run_now) is.
     nesting: u32,
     /// Each running loop's search (by its list), to check things against as it goes.
@@ -158,7 +158,7 @@ impl Vm {
             inverter_pid: None,
             clock: 0,
             quake: 0,
-            cheats: false,
+            dev_menu: false,
             nesting: 0,
             loop_scripts: HashMap::new(),
             free_npcs: vec![],
