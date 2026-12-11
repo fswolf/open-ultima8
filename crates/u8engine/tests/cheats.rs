@@ -124,7 +124,7 @@ fn the_hackmover_moves_anything_anywhere() {
 fn the_developers_menu_opens_only_from_the_panel() {
     use u8engine::usecode::UiEvent;
     let Some(mut g) = saved(10) else { return };
-    let mut menu = |g: &mut Game| {
+    let menu = |g: &mut Game| {
         g.look(AVATAR);
         let mut asked = None;
         for _ in 0..30 {
