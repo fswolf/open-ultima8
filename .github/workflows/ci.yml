@@ -37,7 +37,7 @@ jobs:
         with: { toolchain: "1.97.0" }
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config
-      - run: ./build-dist.sh linux
+      - run: bash build-dist.sh linux
       - uses: actions/upload-artifact@v4
         with: { name: open-ultima8-linux, path: "dist/linux/*.tar.gz" }
 
