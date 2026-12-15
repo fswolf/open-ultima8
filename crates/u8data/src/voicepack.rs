@@ -1,12 +1,30 @@
 //! Voice packs: one `.voice` file per speaker, a plain zip (any zip tool opens or makes one). It
-//! holds `speaker.txt` (the NPC's number and a name: `7 mordea`) and an MP3 per line, named by
+//! holds `speaker.txt` (whose voice and a name: `7 mordea`, see Who) and an MP3 per line, named by
 //! the line it speaks (see the viewer's voices). Stored or deflated entries; no zip64.
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 /// The file in a pack naming whose voice it is.
 pub const SPEAKER: &str = "speaker.txt";
+
+/// Whose voice a pack is: an NPC by number (`7`), or anyone of a shape (`s97`), for people with
+/// no number, like Toran at the execution.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Who {
+    Npc(u16),
+    Shape(u16),
+}
+
+impl std::str::FromStr for Who {
+    type Err = std::num::ParseIntError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.strip_prefix(['s', 'S']) {
+            Some(n) => n.parse().map(Self::Shape),
+            None => s.parse().map(Self::Npc),
+        }
+    }
+}
 
 /// A pack's index: where each entry's data is.
 pub struct Pack {
@@ -26,16 +44,25 @@ fn bad(why: &str) -> io::Error {
 }
 
 impl Pack {
-    /// Read a pack's index (its central directory).
+    /// Read a pack's index (its central directory: the clips are read when wanted).
     pub fn open(path: &Path) -> io::Result<Self> {
-        let data = std::fs::read(path)?;
-        let end = (0..data.len().saturating_sub(21))
+        let mut f = std::fs::File::open(path)?;
+        let len = f.metadata()?.len();
+        // The end record is in the last 22 bytes, or before a comment of up to 64 KB.
+        let tail_len = len.min(22 + 0xffff);
+        let mut tail = vec![0; tail_len as usize];
+        f.seek(SeekFrom::Start(len - tail_len))?;
+        f.read_exact(&mut tail)?;
+        let end = (0..tail.len().saturating_sub(21))
             .rev()
-            .find(|&i| data[i..].starts_with(&[0x50, 0x4b, 5, 6]))
+            .find(|&i| tail[i..].starts_with(&[0x50, 0x4b, 5, 6]))
             .ok_or_else(|| bad("not a zip"))?;
-        let (count, at) = (u16_at(&data, end + 10) as usize, u32_at(&data, end + 16) as usize);
+        let (count, size, at) = (u16_at(&tail, end + 10), u32_at(&tail, end + 12), u32_at(&tail, end + 16));
+        let mut data = vec![0; size as usize];
+        f.seek(SeekFrom::Start(at as u64))?;
+        f.read_exact(&mut data)?;
         let mut entries = HashMap::new();
-        let mut i = at;
+        let mut i = 0;
         for _ in 0..count {
             if data.len() < i + 46 || !data[i..].starts_with(&[0x50, 0x4b, 1, 2]) {
                 return Err(bad("broken central directory"));
@@ -58,10 +85,10 @@ impl Pack {
         let &(method, size, offset) = self.entries.get(name)?;
         let mut f = std::fs::File::open(&self.path).ok()?;
         let mut head = [0u8; 30];
-        io::Seek::seek(&mut f, io::SeekFrom::Start(offset as u64)).ok()?;
+        f.seek(SeekFrom::Start(offset as u64)).ok()?;
         f.read_exact(&mut head).ok()?;
         let skip = u16_at(&head, 26) as i64 + u16_at(&head, 28) as i64;
-        io::Seek::seek(&mut f, io::SeekFrom::Current(skip)).ok()?;
+        f.seek(SeekFrom::Current(skip)).ok()?;
         let mut raw = vec![0; size as usize];
         f.read_exact(&mut raw).ok()?;
         match method {
@@ -75,12 +102,8 @@ impl Pack {
         }
     }
 
-    pub fn has(&self, name: &str) -> bool {
-        self.entries.contains_key(name)
-    }
-
-    /// Whose voice: the NPC's number and the pack's name.
-    pub fn speaker(&self) -> Option<(u16, String)> {
+    /// Whose voice, and the pack's name.
+    pub fn speaker(&self) -> Option<(Who, String)> {
         let text = String::from_utf8(self.read(SPEAKER)?).ok()?;
         let (n, name) = text.trim().split_once(char::is_whitespace)?;
         Some((n.parse().ok()?, name.trim().to_string()))
@@ -141,7 +164,12 @@ mod tests {
         let clip = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect::<Vec<_>>();
         write(&p, &[(SPEAKER.into(), b"2 devon\n".to_vec()), ("892362dd056bbf55.mp3".into(), clip.clone())]).unwrap();
         let pack = Pack::open(&p).unwrap();
-        assert_eq!(pack.speaker(), Some((2, "devon".into())));
+        assert_eq!(pack.speaker(), Some((Who::Npc(2), "devon".into())));
+        assert_eq!(
+            ["s97".parse(), "S97".parse(), "97".parse()],
+            [Ok(Who::Shape(97)), Ok(Who::Shape(97)), Ok(Who::Npc(97))]
+        );
+        assert!("sx".parse::<Who>().is_err() && "".parse::<Who>().is_err());
         assert_eq!(pack.read("892362dd056bbf55.mp3"), Some(clip.clone()));
         assert!(pack.read("nothing.mp3").is_none());
         // Deflated, under a folder: built by hand as zip tools lay it out.

@@ -33,8 +33,6 @@ package() {
     rm -rf "$DIST/$os" && mkdir -p "$out"
     for b in "${BINS[@]}"; do cp "$dir/$b$ext" "$out/"; done
     for f in "${EXTRA[@]}"; do [[ -f $f ]] && cp "$f" "$out/"; done
-    # The voice packs, in a voice folder by the program (where the game looks).
-    mkdir -p "$out/voice" && cp voice-packs/*.voice "$out/voice/" 2>/dev/null || true
     if [[ $os == linux ]]; then
         # The app-menu launcher and icons (install-desktop.sh puts them in ~/.local/share).
         cp packaging/linux/open-ultima8.desktop packaging/linux/install-desktop.sh "$out/"

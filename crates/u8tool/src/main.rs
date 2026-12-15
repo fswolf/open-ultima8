@@ -76,17 +76,24 @@ fn voicepack(voice: &str, out: &str) -> Result<()> {
     let list = std::fs::read_to_string(voice.join("speakers.txt")).context("reading speakers.txt")?;
     std::fs::create_dir_all(out)?;
     for line in list.lines().filter(|l| !l.trim().is_empty()) {
-        let (npc, name) = line.trim().split_once(char::is_whitespace).context("a speakers.txt line: <npc> <name>")?;
-        let mut clips: Vec<_> = std::fs::read_dir(voice.join(name.trim()))?
+        let what = "a speakers.txt line: <npc number, or s and a shape> <name>";
+        let (who, name) = line.trim().split_once(char::is_whitespace).context(what)?;
+        who.parse::<u8data::voicepack::Who>().context(what)?;
+        let name = name.trim();
+        let Ok(dir) = std::fs::read_dir(voice.join(name)) else {
+            println!("{name}: no clips yet, skipped");
+            continue;
+        };
+        let mut clips: Vec<_> = dir
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("mp3")))
             .collect();
         clips.sort();
-        let mut files = vec![(SPEAKER.to_string(), format!("{npc} {}\n", name.trim()).into_bytes())];
+        let mut files = vec![(SPEAKER.to_string(), format!("{who} {name}\n").into_bytes())];
         for p in &clips {
             files.push((p.file_name().unwrap().to_string_lossy().into(), std::fs::read(p)?));
         }
-        let to = out.join(format!("{}.voice", name.trim()));
+        let to = out.join(format!("{name}.voice"));
         write(&to, &files)?;
         println!("{}: {} clips", to.display(), clips.len());
     }

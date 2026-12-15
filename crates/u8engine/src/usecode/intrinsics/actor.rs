@@ -38,6 +38,13 @@ pub fn do_anim(c: &mut Ctx) -> u32 {
         d @ 0..8 => d as usize,
         _ => c.host.dir(id) as usize,
     };
+    // A blow on it still to land (ours land after the scripts' turn; the original's at once):
+    // this comes after it. Mythran's bolt kills the Avatar, then plays his fall again.
+    if c.vm.requests.iter().any(|r| matches!(r, Request::Hit { target, .. } if *target == id)) {
+        let pid = c.vm.spawn_external(id, crate::usecode::vm::ANIM_PROC);
+        c.vm.requests.push(Request::Act { id, action, dir, pid });
+        return pid as u32;
+    }
     let ticks = match c.host.play(id, action, dir) {
         Some(0) => return 0,
         t => t.map_or(4, |t| t.max(2)),

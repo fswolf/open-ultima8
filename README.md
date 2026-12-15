@@ -269,13 +269,14 @@ those people would never speak again.
 
 ## Voice packs
 
-A mod being tried out: spoken lines for characters who only had text. The voices come with the
-downloads (and are in the repo's [`voice-packs`](voice-packs) folder): **Devon, Queen Mordea,
-Bentic, Mythran, Beren, Jenna, Tarna and Rhian, and Vividos in part**, made with ElevenLabs.
+A mod being tried out: spoken lines for characters who only had text, in English. They're a
+download of their own beside the game's on each release (`open-ultima8-<version>-voices.zip`),
+and in the repo's [`voice-packs`](voice-packs) folder: **Devon, Queen Mordea, Salkind, Darion,
+Bentic, Mythran, Beren, Jenna, Tarna, Rhian, Shaana, Toran and Vividos**, made with ElevenLabs.
 
-- **Installing:** nothing to do with a download: they're in its `voice` folder (on macOS inside
-  the app). A `.voice` file per character goes in a `voice` folder next to the program, in the
-  settings folder (`~/.config/open-ultima8/voice`, `%APPDATA%\open-ultima8\voice` on Windows),
+- **Installing:** unzip the voices download next to the program (on macOS next to the app), so
+  its `voice` folder sits beside it. A `.voice` file per character goes in that `voice` folder, in
+  the settings folder (`~/.config/open-ultima8/voice`, `%APPDATA%\open-ultima8\voice` on Windows),
   or in `voice-packs` next to your `U8` folder. Add or remove characters by adding or removing
   their file.
 - **In the game:** a voiced line plays its clip, and the text stays up until the clip ends.
@@ -283,10 +284,12 @@ Bentic, Mythran, Beren, Jenna, Tarna and Rhian, and Vividos in part**, made with
   that say your name are spoken without it; the text still shows it.
 - **Turning it off:** Settings → Sound → **Voices**. It reads "No voice pack" when none was
   found. Lines without a clip show as text, as before.
-- **Making one:** a `.voice` file is a zip. Inside: `speaker.txt` with the NPC's number and a
-  name (`7 mordea`), and an MP3 per line, named by a hash of the line it speaks: that's how the
-  game finds the clip for a line. `u8tool voicepack <folder> <out>` packs a folder of clips per
-  speaker (listed in its `speakers.txt` the same way) into `.voice` files.
+- **Making one:** a `.voice` file is an ordinary zip (rename it to `.zip` to look inside).
+  Inside: `speaker.txt` with the NPC's number and a name (`7 mordea`), or `s` and a shape for
+  someone with no number (`s97 toran`), and an MP3 per line, named by a hash of the line it
+  speaks: that's how the game finds the clip for a line. Any zip tool can make one. Or `u8tool voicepack <folder> <out>` packs a folder of clips per speaker
+  (listed in its `speakers.txt` the same way) into `.voice` files; while you're making a pack,
+  the game also plays such a folder as it is.
 
 ## What works
 
@@ -452,6 +455,7 @@ u8tool U8 film intro 20,45 still        # stills of a film, with subtitles
 u8tool U8 music tenebrae out.wav 60     # render a song (needs a SoundFont)
 u8tool U8 sfx list                      # sound effects (sfx 7 out.wav exports one)
 u8tool U8 speech 80 list                # recorded lines (speech 80 0 out.wav)
+u8tool voicepack voice-packs/assets/sounds/voice voice-packs   # pack voice clips into .voice files
 ```
 </details>
 

@@ -100,6 +100,8 @@ pub enum Request {
     /// resetRef of an actor's animations (process type 0xF0): stop what it's acting out, behind
     /// whatever blow just started one (a death the scripts cut short, as BODYPART's).
     StopActing(ObjId),
+    /// doAnim behind a blow on the same one still to land; `pid` ends with it.
+    Act { id: ObjId, action: usize, dir: usize, pid: Pid },
     /// Actor::setDead / clrDead behind a blow on the same one still to land (see `set_dead`).
     SetDead(ObjId, bool),
     /// hurl(xs, ys, zs, gravity): send a thing flying; `pid` ends when it comes to rest.

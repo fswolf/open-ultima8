@@ -37,8 +37,6 @@ APP="$OUT/Open Ultima8.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "target/$T/release/u8view" "$APP/Contents/MacOS/"
 cp icon/open-u8.icns "$APP/Contents/Resources/"
-# The voice packs, in the app's resources (where the game looks).
-mkdir -p "$APP/Contents/Resources/voice" && cp voice-packs/*.voice "$APP/Contents/Resources/voice/" 2>/dev/null || true
 sed "s/@VERSION@/$VER/" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
 rcodesign sign "$APP" >/dev/null
 cp "target/$T/release/u8tool" "$OUT/"

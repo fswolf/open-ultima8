@@ -1442,3 +1442,32 @@ fn malchir_dies_with_a_sorcerers_things() {
     }
     assert!((70..130).contains(&keepsakes), "766 in {keepsakes} of 200");
 }
+
+/// Tester: crossed (a theft), Mythran's bolt kills the Avatar, and he froze on his feet. His
+/// script strikes him dead (receiveHit), stops his fall and plays it again (MYTHRAN @0x9ee2,
+/// METHOD @0x15f3): ours landed the blow after the scripts' turn, so the replay came first and
+/// the stop cut the fall at its first frame. He falls all the way now.
+#[test]
+#[ignore]
+fn mythrans_bolt_lays_the_avatar_down() {
+    let Some(mut g) = saved(2) else { return };
+    let (map, at) = g.whereabouts(33).unwrap();
+    g.put_avatar(map, (at.0 - 120, at.1, at.2));
+    assert!(g.set_on(33, AVATAR));
+    let (mut acting_dead, mut t) = (0, 0);
+    while t < 30 * 40 && (acting_dead == 0 || g.world.is_acting(AVATAR)) {
+        g.update(1.0 / 30.0, &Input::default());
+        answer(&mut g);
+        if g.avatar_dead() && g.world.is_acting(AVATAR) {
+            acting_dead += 1;
+        }
+        t += 1;
+    }
+    assert!(g.avatar_dead(), "the bolt kills him");
+    let frame = g.world.get(AVATAR).unwrap().frame;
+    let lying = (0..8).any(|d| {
+        g.data.anims.get(1, u8data::anim::action::DIE).and_then(|a| a.frames.get(d)?.last().map(|f| f.frame))
+            == Some(frame)
+    });
+    assert!(acting_dead > 20 && lying, "he falls ({acting_dead} ticks), and lies there (frame {frame})");
+}

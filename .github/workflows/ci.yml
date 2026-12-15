@@ -59,7 +59,6 @@ jobs:
           d=open-ultima8-$v-windows
           mkdir -p dist/$d
           cp target/release/u8view.exe target/release/u8tool.exe dist/$d/
-          mkdir -p dist/$d/voice && cp voice-packs/*.voice dist/$d/voice/ 2>/dev/null || true
           for f in README.md LICENSE ARCHITECTURE.md crates/u8view/assets/OFL.txt; do [ -f $f ] && cp $f dist/$d/; done
           cd dist && 7z a -tzip -bso0 $d.zip $d
       - uses: actions/upload-artifact@v4
@@ -91,7 +90,6 @@ jobs:
           mv dist/u8view "$app/Contents/MacOS/"
           mv dist/u8tool dist/$d/
           cp icon/open-u8.icns "$app/Contents/Resources/"
-          mkdir -p "$app/Contents/Resources/voice" && cp voice-packs/*.voice "$app/Contents/Resources/voice/" 2>/dev/null || true
           sed "s/@VERSION@/$v/" packaging/macos/Info.plist > "$app/Contents/Info.plist"
           codesign --force --deep -s - "$app"
           codesign --force -s - dist/$d/u8tool
@@ -100,8 +98,23 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: open-ultima8-macos, path: "dist/*.tar.gz" }
 
+  # The voice packs, a download of their own: a voice folder of .voice files, unzipped next to
+  # the program (on macOS next to the app).
+  voices:
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          v=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p dist/voice && cp voice-packs/*.voice dist/voice/
+          cd dist && zip -q -r open-ultima8-$v-voices.zip voice
+      - uses: actions/upload-artifact@v4
+        with: { name: open-ultima8-voices, path: "dist/*.zip" }
+
   release:
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, voices]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions: { contents: write }
@@ -116,7 +129,7 @@ jobs:
   # The same packages to itch.io (fswolf.itch.io/open-ultima8), one channel each, with butler.
   # Needs the repo secret BUTLER_API_KEY (itch.io → Settings → API keys); without it, skipped.
   itch:
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, voices]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     env:
@@ -131,7 +144,7 @@ jobs:
           curl -sSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
           unzip -q butler.zip -d butler && chmod +x butler/butler
           v=${GITHUB_REF_NAME#v}
-          for p in linux windows macos; do
+          for p in linux windows macos voices; do
             mkdir -p up/$p
             for f in packages/*-$p.*; do
               case $f in *.zip) unzip -q "$f" -d up/$p ;; *) tar -xzf "$f" -C up/$p ;; esac

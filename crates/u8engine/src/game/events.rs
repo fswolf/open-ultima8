@@ -120,6 +120,10 @@ impl Game {
                 }
                 Request::Created(id) => self.made_actor(id),
                 Request::StopActing(id) => self.world.stop_acting(&self.data, id),
+                Request::Act { id, action, dir, pid } => match self.world.play(&self.data, id, action, dir) {
+                    Some(t) if t > 0 => self.world.end_with(id, pid),
+                    _ => done.push(pid),
+                },
                 Request::Teleported { id: AVATAR, at, .. } => self.avatar_jumped(at),
                 Request::Teleported { id, by, .. } => self.redraw_sleepers(id, by),
                 Request::Fetch { id, at, pid } => {

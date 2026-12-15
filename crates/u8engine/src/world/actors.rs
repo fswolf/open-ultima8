@@ -488,6 +488,13 @@ impl World {
     }
 
     /// The script's process `proc` waits on what `id` is acting out: it ends if that fails.
+    /// What `id` is acting out ends `proc` when it ends (or fails).
+    pub fn end_with(&mut self, id: ObjId, proc: crate::usecode::Pid) {
+        if let Some(a) = self.acting.iter_mut().find(|a| a.id == id) {
+            (a.proc, a.ends) = (proc, true);
+        }
+    }
+
     pub fn wait_on_acting(&mut self, id: ObjId, proc: crate::usecode::Pid) {
         if let Some(a) = self.acting.iter_mut().find(|a| a.id == id) {
             a.proc = proc;
