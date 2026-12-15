@@ -55,7 +55,7 @@ pub struct Settings {
     pub swap_sticks: bool,
     /// Buttons on the screen's edge once it's been touched.
     pub touch_buttons: bool,
-    /// The language to play in, by its files' letter (empty: the install's own; see
+    /// The language to play in, by the letters its files start with (empty: the install's own; see
     /// `u8data::lang`). Takes effect at the next start.
     pub language: String,
 }
@@ -152,7 +152,7 @@ impl Settings {
                 "containers" => s.classic_containers = v != "enhanced",
                 "discord" => s.discord = on,
                 "data" => s.data = v.to_string(),
-                "language" => s.language = v.chars().take(1).collect::<String>().to_ascii_uppercase(),
+                "language" => s.language = v.chars().filter(char::is_ascii_alphabetic).take(2).collect(),
                 "finished" => s.finished = on,
                 "pad" => s.pad = on,
                 "pad_speed" => s.pad_speed = v.parse::<f32>().map_or(s.pad_speed, |x| x.clamp(0.1, 1.0)),

@@ -298,10 +298,13 @@ impl App {
             Discord => ("Show game in Discord status", on(self.discord)),
             Editor => ("Show hidden editor objects", on(v.opts.editor)),
             Language => {
-                let (now, next) = (u8data::lang::of(&self.root), self.settings.language.chars().next());
-                let next = next.filter(|c| u8data::lang::available(&self.root).contains(c)).unwrap_or(now);
+                let now = u8data::lang::of(&self.root);
+                let next = u8data::lang::available(&self.root)
+                    .into_iter()
+                    .find(|l| l.eq_ignore_ascii_case(&self.settings.language))
+                    .unwrap_or_else(|| now.clone());
                 let later = if next == now { "" } else { " (on restart)" };
-                ("Language", format!("{}{later}", u8data::lang::name(next)))
+                ("Language", format!("{}{later}", u8data::lang::name(&next)))
             }
         })
     }
@@ -417,10 +420,12 @@ impl App {
             Language => {
                 // (The scripts are loaded at the start: it's the next start's language.)
                 let have = u8data::lang::available(&self.root);
-                let now = self.settings.language.chars().next().unwrap_or(u8data::lang::of(&self.root));
-                let at = have.iter().position(|&c| c == now).unwrap_or(0) as i32;
-                if let Some(&c) = have.get(((at + d).rem_euclid(have.len().max(1) as i32)) as usize) {
-                    self.settings.language = c.to_string();
+                let now = Some(self.settings.language.clone())
+                    .filter(|l| !l.is_empty())
+                    .unwrap_or_else(|| u8data::lang::of(&self.root));
+                let at = have.iter().position(|c| c.eq_ignore_ascii_case(&now)).unwrap_or(0) as i32;
+                if let Some(c) = have.get(((at + d).rem_euclid(have.len().max(1) as i32)) as usize) {
+                    self.settings.language = c.clone();
                     self.settings.save();
                     if have.len() < 2 {
                         self.notice("Only English is installed.");

@@ -143,9 +143,9 @@ impl Menu {
             hover: None,
             slots: vec![],
             spread: 0,
-            entry_word: match u8data::lang::of(root) {
-                'F' => 1,
-                'G' => 2,
+            entry_word: match u8data::lang::of(root).as_str() {
+                "F" => 1,
+                "G" => 2,
                 _ => 0,
             },
             edit: None,
