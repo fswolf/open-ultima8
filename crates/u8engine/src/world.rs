@@ -14,6 +14,7 @@ mod actors;
 pub(crate) use actors::WET_STEP;
 mod collision;
 mod contents;
+mod mend;
 pub use collision::{corner, exist};
 pub use contents::POP_AREA;
 mod scenery;
@@ -221,6 +222,7 @@ fn footprint_cells(e: &Entry) -> impl Iterator<Item = (i32, i32)> {
 
 static SERIAL: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone)]
 pub struct World {
     map: u16,
     entries: Vec<Entry>,
@@ -320,7 +322,7 @@ impl World {
             if !inside.is_empty() {
                 nested.push((entries.len(), inside));
             }
-            entries.push(Entry::new(gd, it));
+            entries.push(Entry::new(gd, mend::mend(it))); // (saves made before such things were finished)
         }
         // People put away in the void stay there (the saves' parked monsters).
         let away = |it: &Item| it.flags & item_flag::ETHEREAL != 0;

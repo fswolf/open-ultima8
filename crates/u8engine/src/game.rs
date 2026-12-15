@@ -27,6 +27,8 @@ pub use items::{DropKind, Place};
 pub const TICK_HZ: f32 = 30.0;
 /// Ticks between fast-area checks.
 const FAST_AREA_EVERY: u32 = 10;
+/// How long things' scripts may run on when finished at once (ticks: 20 seconds).
+const FINISH_CAP: u32 = 20 * 30;
 /// The splash a step in the shallows makes.
 const SPLASH: u32 = 475;
 /// Real seconds per game day: a game hour is 15 real minutes, as in the DOS game (its clock,
@@ -249,9 +251,24 @@ impl Game {
     /// The game as it stands, as a save (see [`persist`](crate::persist)).
     pub fn snapshot(&self) -> Save {
         let globals = self.scripts.as_ref().map(|s| &s.vm.globals[..]);
+        self.snapshot_of(&self.world, &self.visited, &self.stats, globals)
+    }
+
+    /// The game as a save, with what things' scripts were doing run on to its end first (our
+    /// saves keep no scripts: see [`Vm::finish_things`]). On copies: the game goes on as it was.
+    pub fn finished_snapshot(&self) -> Save {
+        let Some(s) = &self.scripts else { return self.snapshot() };
+        let (mut world, mut visited, mut stats, mut vm) =
+            (self.world.clone(), self.visited.clone(), self.stats.clone(), s.vm.clone());
+        let mut host = WorldHost { world: &mut world, data: &self.data, stats: &mut stats, others: Some(&mut visited) };
+        vm.finish_things(&s.usecode, &mut host, FINISH_CAP);
+        self.snapshot_of(&world, &visited, &stats, Some(&vm.globals))
+    }
+
+    fn snapshot_of(&self, world: &World, visited: &HashMap<u16, World>, stats: &Stats, globals: Option<&[u8]>) -> Save {
         // Who's fighting is the worlds' to say (for those in one; the current map's last).
-        let mut people = self.stats.clone();
-        for w in self.visited.values().chain(std::iter::once(&self.world)) {
+        let mut people = stats.clone();
+        for w in visited.values().chain(std::iter::once(world)) {
             for id in (1..256).filter(|&id| w.get(id).is_some()) {
                 if let Some(s) = people.get_mut(id) {
                     s.in_combat = w.in_combat(id);
@@ -265,16 +282,30 @@ impl Game {
         }
         crate::persist::snapshot(
             &self.data,
-            std::iter::once(&self.world).chain(self.visited.values()),
+            std::iter::once(world).chain(visited.values()),
             &people,
             globals,
             self.clock,
         )
     }
 
-    /// Save to SAVEGAME/U8SAVE.<slot> (`desc` shows in the diary).
+    /// Scripts going for things on this map run on to their end now, before it's left (see
+    /// [`Vm::finish_things`]). The classes of those that hadn't ended by the cap.
+    pub fn finish_things(&mut self) -> Vec<u16> {
+        let Some(s) = &mut self.scripts else { return vec![] };
+        let mut host = WorldHost {
+            world: &mut self.world,
+            data: &self.data,
+            stats: &mut self.stats,
+            others: Some(&mut self.visited),
+        };
+        s.vm.finish_things(&s.usecode, &mut host, FINISH_CAP)
+    }
+
+    /// Save to SAVEGAME/U8SAVE.<slot> (`desc` shows in the diary): with what things' scripts
+    /// were doing finished (see [`finished_snapshot`](Self::finished_snapshot)).
     pub fn save(&self, root: &Path, slot: u32, desc: &str) -> Result<PathBuf, String> {
-        let save = self.snapshot();
+        let save = self.finished_snapshot();
         let p = u8data::save::write(root, slot, desc, &save).map_err(|e| format!("saving to slot {slot}: {e}"))?;
         let print =
             crate::extra::fingerprint(&std::fs::read(&p).map_err(|e| format!("reading back {}: {e}", p.display()))?);

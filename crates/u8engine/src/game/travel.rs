@@ -39,6 +39,7 @@ impl Game {
         if map == self.map() {
             return;
         }
+        self.finish_things();
         if let Some(s) = &mut self.scripts {
             s.vm.kill_for_map_change(keep);
         }

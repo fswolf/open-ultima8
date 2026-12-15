@@ -24,6 +24,7 @@ impl List {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Heap {
     strings: HashMap<u16, String>,
     lists: HashMap<u16, List>,

@@ -42,6 +42,91 @@ impl Vm {
         }
     }
 
+    /// Run the scripts going for things (ids 256 and up: not people) on to their end at once,
+    /// their waits counted as over (what the game would finish too: a walk, a bark): before
+    /// the map is left, or on a copy for a save (ours keep no scripts: a thing caught halfway,
+    /// a door mid-swing or a wall mid-slide, would stay so with nothing left to finish it).
+    /// At most `cap` ticks of script time: what isn't done by then (a missile trap: it goes on
+    /// for good) is left; the clock is put back after, waits begun here end, and what they'd
+    /// have shown or played is dropped. The classes left unfinished are returned.
+    pub fn finish_things(&mut self, uc: &Usecode, host: &mut dyn Host, cap: u32) -> Vec<u16> {
+        let before: std::collections::HashSet<Pid> = self.procs.iter().map(|p| p.pid).collect();
+        let roots: Vec<Pid> = self
+            .procs
+            .iter()
+            .filter(|p| !p.done && p.item >= 256 && matches!(p.body, Body::Uc(_)))
+            .map(|p| p.pid)
+            .collect();
+        if roots.is_empty() {
+            return vec![];
+        }
+        let (ticks, events, sounds) = (self.ticks, self.events.len(), self.sounds.len());
+        // Theirs: the things' scripts, what they started and what they wait on.
+        let theirs = |procs: &[Proc]| {
+            let mut set: std::collections::HashSet<Pid> =
+                procs.iter().filter(|p| roots.contains(&p.pid) || !before.contains(&p.pid)).map(|p| p.pid).collect();
+            while let Some(w) =
+                procs.iter().filter(|p| set.contains(&p.pid)).find_map(|p| p.wait_for.filter(|w| !set.contains(w)))
+            {
+                set.insert(w);
+            }
+            set
+        };
+        for _ in 0..cap {
+            let set = theirs(&self.procs);
+            if !self.procs.iter().any(|p| set.contains(&p.pid) && !p.done) {
+                break;
+            }
+            self.ticks += 1;
+            let over: Vec<Pid> = self
+                .procs
+                .iter_mut()
+                .filter(|p| set.contains(&p.pid) && !p.done)
+                .filter_map(|p| match &mut p.body {
+                    Body::Timer(n) => {
+                        *n = n.saturating_sub(1);
+                        (*n == 0).then_some(p.pid)
+                    }
+                    Body::Native => Some(p.pid),
+                    _ => None,
+                })
+                .collect();
+            for pid in over {
+                self.terminate(pid, 0);
+            }
+            let mut i = 0;
+            while i < self.procs.len() {
+                let p = &self.procs[i];
+                if set.contains(&p.pid) && !p.done && p.wait_for.is_none() && matches!(p.body, Body::Uc(_)) {
+                    self.run(i, uc, host);
+                }
+                i += 1;
+            }
+            let waited: Vec<Pid> = self.procs.iter().filter_map(|p| p.wait_for).collect();
+            self.procs.retain(|p| !p.done || waited.contains(&p.pid));
+        }
+        let set = theirs(&self.procs);
+        let left: Vec<u16> = self
+            .procs
+            .iter()
+            .filter(|p| roots.contains(&p.pid) && !p.done)
+            .filter_map(|p| if let Body::Uc(st) = &p.body { Some(st.class) } else { None })
+            .collect();
+        self.ticks = ticks;
+        let begun: Vec<Pid> = self
+            .procs
+            .iter()
+            .filter(|p| set.contains(&p.pid) && !before.contains(&p.pid) && !p.done)
+            .map(|p| p.pid)
+            .collect();
+        for pid in begun {
+            self.terminate(pid, 0);
+        }
+        self.events.truncate(events);
+        self.sounds.truncate(sounds);
+        left
+    }
+
     /// Stop every script and drop everything they held (map change, or an escape hatch).
     pub fn kill_all(&mut self) {
         self.procs.clear();

@@ -44,6 +44,7 @@ pub fn event_class(uc: &Usecode, id: ObjId, it: &Item, family: u8, ev: usize) ->
     it.shape
 }
 
+#[derive(Clone)]
 enum Body {
     Uc(Stack),
     /// Finished by the UI (barks, questions, reading).
@@ -52,6 +53,7 @@ enum Body {
     Timer(u32),
 }
 
+#[derive(Clone)]
 struct Proc {
     pid: Pid,
     body: Body,
@@ -65,6 +67,7 @@ struct Proc {
     wake_temp: bool,
 }
 
+#[derive(Clone)]
 pub struct Vm {
     procs: Vec<Proc>,
     next_pid: Pid,
