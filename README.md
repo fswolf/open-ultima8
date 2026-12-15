@@ -269,22 +269,24 @@ those people would never speak again.
 
 ## Voice packs
 
-A mod being tried out: spoken lines for characters who only had text. The repo's
-[`voice-packs`](voice-packs) folder voices **Devon, Queen Mordea, Bentic, Mythran, Beren and
-Jenna**, every line of theirs, made with ElevenLabs.
+A mod being tried out: spoken lines for characters who only had text. The voices come with the
+downloads (and are in the repo's [`voice-packs`](voice-packs) folder): **Devon, Queen Mordea,
+Bentic, Mythran, Beren, Jenna, Tarna and Rhian, and Vividos in part**, made with ElevenLabs.
 
-- **Installing:** put the `voice-packs` folder next to your `U8` game folder (a copy of this
-  repo already has it there). Or copy its `assets/sounds/voice` folder to a folder named `voice`
-  next to the program, or in the settings folder (`~/.config/open-ultima8/voice`,
-  `%APPDATA%\open-ultima8\voice` on Windows).
+- **Installing:** nothing to do with a download: they're in its `voice` folder (on macOS inside
+  the app). A `.voice` file per character goes in a `voice` folder next to the program, in the
+  settings folder (`~/.config/open-ultima8/voice`, `%APPDATA%\open-ultima8\voice` on Windows),
+  or in `voice-packs` next to your `U8` folder. Add or remove characters by adding or removing
+  their file.
 - **In the game:** a voiced line plays its clip, and the text stays up until the clip ends.
   Other sounds dip while someone speaks. Clicking the text moves the voice on with it. Lines
   that say your name are spoken without it; the text still shows it.
 - **Turning it off:** Settings → Sound → **Voices**. It reads "No voice pack" when none was
   found. Lines without a clip show as text, as before.
-- **How a pack is laid out:** `speakers.txt` says whose folder is whose by NPC number (`7
-  mordea`), and each clip is an MP3 named by a hash of the line it speaks. That's how the game
-  finds the clip for a line; nothing else is needed to add a character.
+- **Making one:** a `.voice` file is a zip. Inside: `speaker.txt` with the NPC's number and a
+  name (`7 mordea`), and an MP3 per line, named by a hash of the line it speaks: that's how the
+  game finds the clip for a line. `u8tool voicepack <folder> <out>` packs a folder of clips per
+  speaker (listed in its `speakers.txt` the same way) into `.voice` files.
 
 ## What works
 

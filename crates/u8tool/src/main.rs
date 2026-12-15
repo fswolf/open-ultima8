@@ -11,6 +11,8 @@ use anyhow::{bail, Context, Result};
 use u8data::GameData;
 
 const USAGE: &str = "usage: u8tool <data-dir> <command>
+       u8tool voicepack <voice-dir> <out-dir>  pack each speaker's clips (as speakers.txt lists them,
+                                             a folder of MP3s each) into <out-dir>/<name>.voice
   info                                       archive stats
   shape <n> [scale] [out-dir]                export every frame of shape n as PNG
   sheet <first> <count> [scale] [out.png]    contact sheet of shapes (frame 0)
@@ -48,7 +50,11 @@ scale: 1 = original, N = xBRZ N× (2–6 native), nN = nearest N× (e.g. n3)
 env: UC_TRACE=1 traces every instruction, UC_CALLS=1 every intrinsic call";
 
 fn main() -> Result<()> {
-    let args = cli::Args::parse(std::env::args().skip(1).collect());
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    if raw.first().is_some_and(|a| a == "voicepack") {
+        return voicepack(raw.get(1).context(USAGE)?, raw.get(2).context(USAGE)?);
+    }
+    let args = cli::Args::parse(raw);
     if args.len() < 2 || args.has("-h") || args.has("--help") {
         bail!("{USAGE}");
     }
@@ -60,4 +66,29 @@ fn main() -> Result<()> {
         "music" | "sfx" | "speech" => music::run(&args),
         c => bail!("unknown command {c:?}\n{USAGE}"),
     }
+}
+
+/// Each speaker `voice` lists in speakers.txt (`7 mordea`: their folder of clips) packed into
+/// `<out>/<name>.voice` (see u8data::voicepack).
+fn voicepack(voice: &str, out: &str) -> Result<()> {
+    use u8data::voicepack::{write, SPEAKER};
+    let (voice, out) = (std::path::Path::new(voice), std::path::Path::new(out));
+    let list = std::fs::read_to_string(voice.join("speakers.txt")).context("reading speakers.txt")?;
+    std::fs::create_dir_all(out)?;
+    for line in list.lines().filter(|l| !l.trim().is_empty()) {
+        let (npc, name) = line.trim().split_once(char::is_whitespace).context("a speakers.txt line: <npc> <name>")?;
+        let mut clips: Vec<_> = std::fs::read_dir(voice.join(name.trim()))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("mp3")))
+            .collect();
+        clips.sort();
+        let mut files = vec![(SPEAKER.to_string(), format!("{npc} {}\n", name.trim()).into_bytes())];
+        for p in &clips {
+            files.push((p.file_name().unwrap().to_string_lossy().into(), std::fs::read(p)?));
+        }
+        let to = out.join(format!("{}.voice", name.trim()));
+        write(&to, &files)?;
+        println!("{}: {} clips", to.display(), clips.len());
+    }
+    Ok(())
 }

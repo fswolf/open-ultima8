@@ -487,8 +487,8 @@ impl Audio {
 
     /// Speak a voice pack's clip (an MP3) for a bark by `item`, the other sounds turned down
     /// meanwhile. Returns how long it lasts.
-    pub fn speak_clip(&mut self, path: &std::path::Path, item: ObjId) -> Option<f32> {
-        let (pcm, rate) = decode_mp3(path)?;
+    pub fn speak_clip(&mut self, mp3: Vec<u8>, item: ObjId) -> Option<f32> {
+        let (pcm, rate) = decode_mp3(mp3)?;
         let secs = pcm.len() as f32 / rate as f32;
         let step = rate as f64 / self.rate as f64;
         let mut mix = self.mixer();
@@ -549,10 +549,9 @@ impl Audio {
 }
 
 /// An MP3, mixed down to one channel: its samples and rate.
-fn decode_mp3(path: &std::path::Path) -> Option<(Vec<f32>, u32)> {
+fn decode_mp3(mp3: Vec<u8>) -> Option<(Vec<f32>, u32)> {
     use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, errors::Error, io::MediaSourceStream};
-    let file = std::fs::File::open(path).ok()?;
-    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let stream = MediaSourceStream::new(Box::new(std::io::Cursor::new(mp3)), Default::default());
     let mut hint = symphonia::core::probe::Hint::new();
     hint.with_extension("mp3");
     let probed =

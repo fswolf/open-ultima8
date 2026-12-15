@@ -16,6 +16,7 @@ pub mod sound;
 pub mod text;
 pub mod typeflag;
 pub mod usecode;
+pub mod voicepack;
 pub mod weapons;
 
 use std::path::{Path, PathBuf};

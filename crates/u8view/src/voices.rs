@@ -1,50 +1,86 @@
-//! Voice packs (a mod, being tried out): recorded lines for people's speech. A pack is a folder
-//! of MP3s per speaker, each named by the line it speaks, and `speakers.txt` saying whose folder
-//! is whose (`7 mordea`). A line with the Avatar's name in it is found by the line with `{name}`
-//! there (the clip leaves the name out; the text shows it).
+//! Voice packs (a mod): recorded lines for people's speech. A pack is a `.voice` file per
+//! speaker, a zip of MP3s each named by the line it speaks, and `speaker.txt` saying whose
+//! voice (`7 mordea`): see u8data::voicepack. (For making them, a folder per speaker and a
+//! `speakers.txt` listing them works too: what the generator writes.) A line with the Avatar's
+//! name in it is found by the line with `{name}` there (the clip leaves the name out; the text
+//! shows it).
 use std::{collections::HashMap, path::Path, path::PathBuf};
+use u8data::voicepack::Pack;
 use u8engine::world::ObjId;
+
+/// Where a speaker's clips are.
+enum Clips {
+    Pack(Pack),
+    Folder(PathBuf),
+}
+
+impl Clips {
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
+        let file = format!("{key}.mp3");
+        match self {
+            Self::Pack(p) => p.has(&file).then(|| p.read(&file)).flatten(),
+            Self::Folder(d) => std::fs::read(d.join(file)).ok(),
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Voices {
-    /// Each speaker's folder, by NPC number.
-    folders: HashMap<ObjId, PathBuf>,
+    /// Each speaker's clips, by NPC number.
+    speakers: HashMap<ObjId, Clips>,
 }
 
 impl Voices {
-    /// The first pack found: `voice-packs/assets/sounds/voice` beside the game's data folder
-    /// (where the generator puts it), else `voice` beside the program or in the config folder.
+    /// Every pack found, in `voice-packs` beside the game's data folder (as the repository has
+    /// them; its `assets/sounds/voice` is where the generator puts its clips), `voice` beside the
+    /// program (the downloads; on macOS the app's Resources) and `voice` in the config folder.
+    /// The first found for a speaker is theirs.
     pub fn find(data: &Path) -> Self {
-        let mut places = vec![data.join("../voice-packs/assets/sounds/voice")];
-        places.extend(std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("voice"))));
+        let mut places = vec![data.join("../voice-packs"), data.join("../voice-packs/assets/sounds/voice")];
+        if let Some(exe) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf())) {
+            places.extend([exe.join("voice"), exe.join("../Resources/voice")]);
+        }
         places.extend(crate::settings::dir().map(|d| d.join("voice")));
-        places.iter().find_map(|p| Self::read(p)).unwrap_or_default()
+        let mut v = Self::default();
+        places.iter().for_each(|p| v.read(p));
+        v
     }
 
-    fn read(dir: &Path) -> Option<Self> {
-        let list = std::fs::read_to_string(dir.join("speakers.txt")).ok()?;
-        let folders = list
-            .lines()
-            .filter_map(|l| {
-                let (n, name) = l.split_once(char::is_whitespace)?;
-                Some((n.trim().parse().ok()?, dir.join(name.trim())))
-            })
+    /// The packs in `dir`, and the folders its speakers.txt names.
+    fn read(&mut self, dir: &Path) {
+        let mut packs: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("voice")))
             .collect();
-        Some(Self { folders })
+        packs.sort();
+        for pack in packs.iter().filter_map(|p| Pack::open(p).ok()) {
+            if let Some((npc, _)) = pack.speaker() {
+                self.speakers.entry(npc).or_insert(Clips::Pack(pack));
+            }
+        }
+        for line in std::fs::read_to_string(dir.join("speakers.txt")).unwrap_or_default().lines() {
+            if let Some((n, name)) = line.split_once(char::is_whitespace) {
+                if let Ok(npc) = n.trim().parse() {
+                    self.speakers.entry(npc).or_insert(Clips::Folder(dir.join(name.trim())));
+                }
+            }
+        }
     }
 
     /// Whether a pack was found.
     pub fn any(&self) -> bool {
-        !self.folders.is_empty()
+        !self.speakers.is_empty()
     }
 
-    /// The clip for `npc` saying `text`, if the pack has one: the line as it is, else, if the
-    /// Avatar's name (`name`) is in it, the line with `{name}` there. (Not the name first: a
-    /// short one is in other words too.)
-    pub fn clip(&self, npc: ObjId, text: &str, name: &str) -> Option<PathBuf> {
-        let dir = self.folders.get(&npc)?;
+    /// The clip (MP3) for `npc` saying `text`, if their pack has one: the line as it is, else,
+    /// if the Avatar's name (`name`) is in it, the line with `{name}` there. (Not the name
+    /// first: a short one is in other words too.)
+    pub fn clip(&self, npc: ObjId, text: &str, name: &str) -> Option<Vec<u8>> {
+        let clips = self.speakers.get(&npc)?;
         let named = (!name.is_empty() && text.contains(name)).then(|| key(&text.replace(name, "{name}")));
-        [Some(key(text)), named].into_iter().flatten().map(|k| dir.join(k + ".mp3")).find(|p| p.is_file())
+        [Some(key(text)), named].into_iter().flatten().find_map(|k| clips.get(&k))
     }
 }
 
@@ -72,10 +108,17 @@ mod tests {
             std::fs::write(dir.join("devon").join(key(line) + ".mp3"), b"").unwrap();
         }
         std::fs::write(dir.join("speakers.txt"), "2 devon\n").unwrap();
-        let v = Voices::read(&dir).unwrap();
+        // Mordea's as a pack, beside the folders.
+        let line = |t: &str| (key(t) + ".mp3", t.as_bytes().to_vec());
+        let files = [(u8data::voicepack::SPEAKER.into(), b"7 mordea".to_vec()), line("Too much salt!")];
+        u8data::voicepack::write(&dir.join("mordea.voice"), &files).unwrap();
+        let mut v = Voices::default();
+        v.read(&dir);
         assert!(v.clip(2, "Hello there. ", "he").is_some(), "the line's own clip, \"he\" in it or not");
         assert!(v.clip(2, "Farewell, friend Al, and good luck.", "Al").is_some(), "the name as {{name}}");
+        assert_eq!(v.clip(7, "Too much salt!", "Al").as_deref(), Some(&b"Too much salt!"[..]), "from her pack");
         assert!(v.clip(7, "Hello there.", "Al").is_none(), "nobody else's");
+        assert!(v.clip(12, "Hello there.", "Al").is_none(), "nor someone with no voice");
         assert!(v.any() && !Voices::default().any(), "a pack found, and none");
         std::fs::remove_dir_all(dir).ok();
     }

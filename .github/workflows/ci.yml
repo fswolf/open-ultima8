@@ -59,6 +59,7 @@ jobs:
           d=open-ultima8-$v-windows
           mkdir -p dist/$d
           cp target/release/u8view.exe target/release/u8tool.exe dist/$d/
+          mkdir -p dist/$d/voice && cp voice-packs/*.voice dist/$d/voice/ 2>/dev/null || true
           for f in README.md LICENSE ARCHITECTURE.md crates/u8view/assets/OFL.txt; do [ -f $f ] && cp $f dist/$d/; done
           cd dist && 7z a -tzip -bso0 $d.zip $d
       - uses: actions/upload-artifact@v4
@@ -90,6 +91,7 @@ jobs:
           mv dist/u8view "$app/Contents/MacOS/"
           mv dist/u8tool dist/$d/
           cp icon/open-u8.icns "$app/Contents/Resources/"
+          mkdir -p "$app/Contents/Resources/voice" && cp voice-packs/*.voice "$app/Contents/Resources/voice/" 2>/dev/null || true
           sed "s/@VERSION@/$v/" packaging/macos/Info.plist > "$app/Contents/Info.plist"
           codesign --force --deep -s - "$app"
           codesign --force -s - dist/$d/u8tool
