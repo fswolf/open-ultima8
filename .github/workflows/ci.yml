@@ -107,9 +107,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          v=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir -p dist/voice && cp voice-packs/*.voice dist/voice/
-          cd dist && zip -q -r open-ultima8-$v-voices.zip voice
+          cd dist && zip -q -r voice-pack.zip voice
       - uses: actions/upload-artifact@v4
         with: { name: open-ultima8-voices, path: "dist/*.zip" }
 
@@ -144,7 +143,7 @@ jobs:
           curl -sSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
           unzip -q butler.zip -d butler && chmod +x butler/butler
           v=${GITHUB_REF_NAME#v}
-          for p in linux windows macos voices; do
+          for p in linux windows macos; do
             mkdir -p up/$p
             for f in packages/*-$p.*; do
               case $f in *.zip) unzip -q "$f" -d up/$p ;; *) tar -xzf "$f" -C up/$p ;; esac
@@ -152,3 +151,5 @@ jobs:
             ch=$p; [ $p = macos ] && ch=osx
             ./butler/butler push "up/$p" "$ITCH_GAME:$ch" --userversion "$v"
           done
+          unzip -q packages/voice-pack.zip -d up/voices
+          ./butler/butler push up/voices "$ITCH_GAME:voices" --userversion "$v"
