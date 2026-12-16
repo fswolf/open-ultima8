@@ -394,6 +394,9 @@ How the pieces fit and where to add things: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 - What's known about the game's file formats and engine comes from the **Pentagram** and
   **ScummVM** projects. Thank you!
+- **Kitrinx**'s [Ultima 8 decompilation](https://github.com/Kitrinx/Ultima8_Decomp) of the
+  original DOS game was our reference for how the original behaves, rule by rule. Our code is
+  written from scratch; nothing from it is included.
 - **MMPX** is by Morgan McGuire and Mara Gagiu ("MMPX Style-Preserving Pixel Art
   Magnification", 2021; MIT License, copyright 2020 Morgan McGuire & Mara Gagiu). **ScaleFX**
   is by Sp00kyFox (MIT License, copyright 2016 Sp00kyFox). Ours are our own Rust and WGSL
