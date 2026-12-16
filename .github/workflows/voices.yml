@@ -1,0 +1,36 @@
+# The voice pack on its own, without building the game: a tag like voice-pack-0.6.5 (the same
+# as voice-packs/VERSION) zips voice-packs/*.voice as open-ultima8-voice-pack-<version>.zip
+# (a voice folder, unzipped next to the program), makes a GitHub release of its own (not marked
+# latest: the game's stays the download) and pushes it to itch.io's voice-pack channel.
+name: voice pack
+on:
+  push:
+    tags: ["voice-pack-*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env:
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+      ITCH_GAME: fswolf/open-ultima8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pack
+        run: |
+          v=$(tr -d '[:space:]' < voice-packs/VERSION)
+          [ "$v" = "${GITHUB_REF_NAME#voice-pack-}" ] || { echo "voice-packs/VERSION is $v, the tag says ${GITHUB_REF_NAME#voice-pack-}"; exit 1; }
+          echo "v=$v" >> "$GITHUB_ENV"
+          mkdir -p up/voice-pack/voice && cp voice-packs/*.voice up/voice-pack/voice/
+          (cd up/voice-pack && zip -q -r ../../open-ultima8-voice-pack-$v.zip voice)
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Voice pack ${{ env.v }}
+          files: open-ultima8-voice-pack-*.zip
+          make_latest: false
+      - name: Push to itch.io
+        run: |
+          [ -n "$BUTLER_API_KEY" ] || { echo "no BUTLER_API_KEY: skipped"; exit 0; }
+          curl -sSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler && chmod +x butler/butler
+          ./butler/butler push up/voice-pack "$ITCH_GAME:voice-pack" --userversion "$v"

@@ -178,7 +178,7 @@ those people would never speak again.
 
 Spoken lines for characters who only ever had text, in English, made with ElevenLabs:
 **Devon, Queen Mordea, Salkind, Darion, Bentic, Mythran, Beren, Jenna, Tarna, Rhian, Shaana,
-Toran, Vividos, Orlok and Xavier**, every line they have. More are on the way.
+Toran, Vividos, Orlok, Xavier and Aramina**, every line they have. More are on the way.
 
 - **Installing:** download `open-ultima8-voice-pack-<version>.zip` from the
   [release](../../releases/latest) and unzip it next to the program (on macOS next to the app),
@@ -337,6 +337,8 @@ Without sound: `cargo run --release -p u8view --no-default-features`.
 
 **Packages.** Every push to `main` builds the Linux, Windows and macOS packages on GitHub Actions
 (download them from the run's page), and pushing a tag like `v0.2.0` publishes them as a release.
+A tag like `voice-pack-0.6.5` (matching `voice-packs/VERSION`) publishes only the voice pack, to
+GitHub and itch.io, without building the game.
 To make them on your own Linux machine:
 
 ```sh

@@ -1,11 +1,13 @@
 # Every push and pull request: checks and tests. Every push to main (and a manual run): the
 # Linux, Windows and macOS packages, as downloads on the run's page (Actions tab). A tag like
-# v0.2.0: the same packages attached to a GitHub release of that name.
+# v0.2.0: the same packages attached to a GitHub release of that name. (A push that only
+# changes the voice packs builds nothing: voices.yml publishes them, from a voice-pack-* tag.)
 name: build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v[0-9]*"]
+    paths-ignore: ["voice-packs/**"]
   pull_request:
   workflow_dispatch:
 
