@@ -180,8 +180,10 @@ Spoken lines for characters who only ever had text, in English, made with Eleven
 **Devon, Queen Mordea, Salkind, Darion, Bentic, Mythran, Beren, Jenna, Tarna, Rhian, Shaana,
 Toran, Vividos, Orlok and Xavier**, every line they have. More are on the way.
 
-- **Installing:** download `voice-pack.zip` from the [release](../../releases/latest) and unzip it
-  next to the program (on macOS next to the app), so its `voice` folder sits beside it.
+- **Installing:** download `open-ultima8-voice-pack-<version>.zip` from the
+  [release](../../releases/latest) and unzip it next to the program (on macOS next to the app),
+  so its `voice` folder sits beside it. The pack has its own version, going up as characters
+  are added.
 - **In the game:** a voiced line plays its clip and the text stays up until it ends; other sounds
   dip while someone speaks, and clicking the text moves the voice on with it. Lines that say your
   name are spoken without it. Settings → Sound → **Voices** turns them off.

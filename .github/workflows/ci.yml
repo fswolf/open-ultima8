@@ -98,8 +98,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: open-ultima8-macos, path: "dist/*.tar.gz" }
 
-  # The voice packs, a download of their own: a voice folder of .voice files, unzipped next to
-  # the program (on macOS next to the app).
+  # The voice packs, a download of their own with their own version (voice-packs/VERSION): a
+  # voice folder of .voice files, unzipped next to the program (on macOS next to the app).
   voices:
     needs: check
     if: github.event_name != 'pull_request'
@@ -107,8 +107,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
+          v=$(tr -d '[:space:]' < voice-packs/VERSION)
           mkdir -p dist/voice && cp voice-packs/*.voice dist/voice/
-          cd dist && zip -q -r voice-pack.zip voice
+          cd dist && zip -q -r open-ultima8-voice-pack-$v.zip voice
       - uses: actions/upload-artifact@v4
         with: { name: open-ultima8-voices, path: "dist/*.zip" }
 
@@ -151,5 +152,8 @@ jobs:
             ch=$p; [ $p = macos ] && ch=osx
             ./butler/butler push "up/$p" "$ITCH_GAME:$ch" --userversion "$v"
           done
-          unzip -q packages/voice-pack.zip -d up/voices
-          ./butler/butler push up/voices "$ITCH_GAME:voices" --userversion "$v"
+          # (The voice pack: its own channel and version; itch names it open-ultima8-voice-pack.)
+          f=$(ls packages/open-ultima8-voice-pack-*.zip)
+          pv=${f##*-voice-pack-}
+          unzip -q "$f" -d up/voice-pack
+          ./butler/butler push up/voice-pack "$ITCH_GAME:voice-pack" --userversion "${pv%.zip}"
