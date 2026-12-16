@@ -1471,3 +1471,28 @@ fn mythrans_bolt_lays_the_avatar_down() {
     });
     assert!(acting_dead > 20 && lying, "he falls ({acting_dead} ticks), and lies there (frame {frame})");
 }
+
+/// Struck from the side, the Avatar staggers back from whoever struck him, turned to face
+/// them, not back the way he faced (ITEM.C receiveHit: the stumble the way to the striker).
+#[test]
+#[ignore]
+fn the_avatar_staggers_back_from_the_blow() {
+    use u8data::anim::action;
+    let Some(mut g) = saved(2) else { return };
+    let (map, at) = g.whereabouts(33).unwrap();
+    g.put_avatar(map, (at.0 - 120, at.1, at.2));
+    g.update(1.0 / 30.0, &Input::default());
+    let dir = |g: &Game| g.avatar.as_ref().unwrap().dir;
+    assert_ne!(dir(&g), 2, "not already facing him");
+    // Mythran, east of him, strikes west.
+    g.receive_hit(AVATAR, 33, 6, 2, u8engine::combat::dmg::PIERCE);
+    let mut stumbled = None;
+    for _ in 0..30 {
+        g.update(1.0 / 30.0, &Input::default());
+        if g.world.last_anim(AVATAR) == action::STUMBLE {
+            stumbled = Some(dir(&g));
+            break;
+        }
+    }
+    assert_eq!(stumbled, Some(2), "staggers facing east, towards Mythran");
+}

@@ -271,6 +271,11 @@ impl Menu {
                 self.slots.iter().any(|s| s.slot == slot && s.exists).then_some(Action::Load(slot))
             }
             (Hit::Slot(0), Page::Diary(Diary::Write)) => None, // (the beginning stays)
+            // Nothing's saved over a dead Avatar (or a game ended): back to the menu (MAINMENU.C).
+            (Hit::Slot(_), Page::Diary(Diary::Write)) if self.stay => {
+                self.page = Some(Page::Main);
+                None
+            }
             (Hit::Slot(slot), Page::Diary(Diary::Write)) => {
                 let old = self.slots.iter().find(|s| s.slot == slot && s.exists).map(|s| s.desc.clone());
                 self.edit = Some((slot, old.unwrap_or_default()));
@@ -591,6 +596,12 @@ mod tests {
         let (x, y) = entry(&m, 4);
         m.click(x, y);
         assert_eq!(m.edit.as_ref().map(|e| e.0), Some(4), "Entry 5 writes slot 4");
+        // Over a dead Avatar or an ended game, nothing's written: back to the menu, still up.
+        (m.edit, m.stay) = (None, true);
+        m.click(x, y);
+        assert_eq!((m.edit.is_some(), m.page), (false, Some(Page::Main)), "no save then");
+        m.back();
+        assert!(m.is_open(), "and Esc stays");
     }
 
     /// A pad can't type: the name and a save's description come ready made, and A takes them.

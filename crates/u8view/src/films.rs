@@ -99,7 +99,7 @@ impl App {
                 match cue {
                     Cue::Music(n) => a.play_track(n as usize),
                     Cue::MusicLevel(l) => a.set_music_level(l),
-                    Cue::Sfx(n) => a.sfx(n, 0, false, None),
+                    Cue::Sfx(n) => a.sfx(n, 0, false, false, None),
                     Cue::StopSfx(n) => a.stop_sfx(n, None),
                     Cue::Line(l) => a.say(&l),
                 }
@@ -183,5 +183,7 @@ mod tests {
         }
         assert!(a.menu_open(), "then the menu");
         assert_eq!(fade(&a), plain, "not black either");
+        a.menu.as_mut().unwrap().back();
+        assert!(a.menu_open(), "and Esc doesn't go back to the ended game");
     }
 }

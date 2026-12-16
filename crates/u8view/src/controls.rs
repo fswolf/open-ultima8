@@ -132,7 +132,10 @@ impl App {
     pub(super) fn left_button(&mut self, down: bool) {
         self.left = down;
         if !down {
-            (self.win_drag, self.guard) = (None, false);
+            // (Let go once the block began: it ends. A click let go sooner still blocks, briefly.)
+            let now = Instant::now();
+            self.win_drag = None;
+            self.guard = self.guard.filter(|&t| now < t);
             self.dirty |= std::mem::take(&mut self.stats_pressed);
         }
         if down && self.targeting.is_some() {
@@ -153,14 +156,17 @@ impl App {
                 self.both_buttons(false);
             } else if self.controlling() && self.game.in_combat() && !self.over_window() && !self.for_words() {
                 // In combat stance (WORLD.C): a press blocks while held, a double click swings.
+                // The block waits out a double click's time (CMSELECT.C: the original holds a
+                // press back until it knows it isn't the first of a double click), so a swing
+                // isn't a block first.
                 let now = Instant::now();
                 let double = self.last_left.is_some_and(|t| now - t < DOUBLE_CLICK);
-                (self.attack, self.guard) = (double, !double);
+                (self.attack, self.guard) = (double, (!double).then_some(now + DOUBLE_CLICK));
                 self.last_left = (!double).then_some(now);
                 if !double && self.away().is_some() {
                     // (Away from where he faces: a turn that way, not a block. On the press,
                     // not a frame later, so a quick click turns him too.)
-                    (self.face, self.guard) = (self.away(), false);
+                    (self.face, self.guard) = (self.away(), None);
                 }
                 self.left_jumped = true; // (and isn't a click)
             } else {
@@ -694,7 +700,7 @@ impl App {
     /// walks or pinches instead).
     pub(super) fn cancel_press(&mut self) {
         (self.press, self.press_item, self.item_drag, self.win_drag) = (None, None, None, None);
-        (self.left, self.left_jumped, self.dragging, self.guard) = (false, false, false, false);
+        (self.left, self.left_jumped, self.dragging, self.guard) = (false, false, false, None);
         self.update_drag();
     }
 
@@ -922,6 +928,43 @@ mod tests {
         assert_eq!(a.game.avatar.as_ref().unwrap().dir, away, "still facing away");
     }
 
+    /// In combat, a double click swings with no block first (CMSELECT.C holds a press back for
+    /// a double click's time); a single press held past that blocks.
+    #[test]
+    #[ignore]
+    fn in_combat_a_double_click_swings_without_a_block() {
+        let Ok(dir) = std::env::var("U8_DATA").map(std::path::PathBuf::from) else { return };
+        let mut a = App::new(Game::open(&dir, Some(2), None).unwrap(), &dir);
+        (a.view.scale, a.view.zoom, a.view.zoom_to, a.view.mode) = (4, 4.0, 4.0, crate::view::Mode::Nearest);
+        look_at(&mut a, 0, 0);
+        a.windows.close_all();
+        let ((_, (w, h)), z) = (a.world_view(), a.view.zoom as f64);
+        a.mouse = (w as f64 * z * 0.7, h as f64 * z / 2.0);
+        let to = mouse::facing(a.pointer().unwrap().0);
+        a.game.update(1.0 / 30.0, &Input { combat: true, ..Default::default() });
+        tick(&mut a, 60);
+        a.game.avatar.as_mut().unwrap().dir = to;
+        let blocks = |a: &mut App, n: usize| {
+            (0..n).any(|_| {
+                a.update();
+                std::thread::sleep(Duration::from_millis(10));
+                a.game.avatar.as_ref().unwrap().blocking()
+            })
+        };
+        a.left_button(true);
+        assert!(!blocks(&mut a, 5), "not yet: it may be a double click");
+        a.left_button(false);
+        a.left_button(true);
+        assert!(a.attack, "the second press swings");
+        a.left_button(false);
+        assert!(!blocks(&mut a, 60), "and no block at all");
+        std::thread::sleep(DOUBLE_CLICK);
+        a.left_button(true);
+        std::thread::sleep(DOUBLE_CLICK + Duration::from_millis(20));
+        assert!(blocks(&mut a, 30), "held: a block, once a double click's time is past");
+        a.left_button(false);
+    }
+
     /// In combat (the pointer red), a press with a question open goes to the question, and one
     /// on speech moves it on: neither is a block or a swing.
     #[test]
@@ -941,7 +984,7 @@ mod tests {
         a.ui.as_mut().unwrap().draw(&mut u8render::Canvas::new(&mut buf, vw, vh), 1, (vw, vh), |_| None);
         point_win(&mut a, (vw as i32 / 2, vh as i32 / 3));
         a.left_button(true);
-        assert!(!a.guard && !a.attack && a.press.is_some(), "not a block: the question has the mouse");
+        assert!(a.guard.is_none() && !a.attack && a.press.is_some(), "not a block: the question has the mouse");
         a.left_button(false);
         a.ui.as_mut().unwrap().clear();
         let bark = UiEvent::Bark { pid: 0, item: 1, text: "Hello there.".into() };
@@ -950,12 +993,12 @@ mod tests {
         a.ui.as_mut().unwrap().draw(&mut u8render::Canvas::new(&mut buf, vw, vh), 1, (vw, vh), over);
         point_win(&mut a, (vw as i32 / 2, vh as i32 / 2 - 3));
         a.left_button(true);
-        assert!(!a.guard && !a.attack, "not a block: on the speech");
+        assert!(a.guard.is_none() && !a.attack, "not a block: on the speech");
         a.left_button(false);
         assert!(a.ui.as_ref().unwrap().is_empty(), "the speech moved on");
         point_win(&mut a, (vw as i32 / 2, vh as i32 - 4));
         a.left_button(true);
-        assert!(a.guard || a.face.is_some(), "elsewhere, a combat press as ever (a block, or a turn)");
+        assert!(a.guard.is_some() || a.face.is_some(), "elsewhere, a combat press as ever (a block, or a turn)");
         a.left_button(false);
     }
 

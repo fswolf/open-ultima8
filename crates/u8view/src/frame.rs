@@ -51,7 +51,13 @@ impl App {
         input.combat = std::mem::take(&mut self.combat) && free;
         input.attack = std::mem::take(&mut self.attack) && free;
         input.kick = std::mem::take(&mut self.kick) && free;
-        input.block = free && self.left && self.guard;
+        // (A press's block once a double click's time is past: while held; a click let go
+        // sooner, a moment's block, as WORLD.C on its release.)
+        let due = self.guard.is_some_and(|t| now >= t);
+        input.block = free && due;
+        if due && !self.left {
+            self.guard = None;
+        }
         // (From the pad with nothing leaning and the pointer not moved since it walked: the way
         // the Avatar faces, not where the pointer was left.)
         let facing = self.pad_aim == Some(pad::Aim::Facing);
@@ -64,7 +70,7 @@ impl App {
                 input.face = Some(d);
                 input.kick = false;
                 if input.block {
-                    (input.block, self.guard) = (false, false);
+                    (input.block, self.guard) = (false, None);
                 }
             }
         }
@@ -190,9 +196,12 @@ impl App {
         match &e {
             UiEvent::Target { pid } => self.targeting = Some(*pid),
             UiEvent::Endgame => {
-                // Finished: from now on the main menu offers the quotes and the ending.
+                // Finished: from now on the main menu offers the quotes and the ending. And the
+                // game is over: the gate's script set the Avatar dead first (BGATE), and the menu
+                // won't go back to a dead Avatar (MAINMENU.C: Esc resumes only a live one), so
+                // only a game loaded or begun leaves it.
                 if let Some(m) = &mut self.menu {
-                    m.finished = true;
+                    (m.finished, m.stay) = (true, true);
                 }
                 self.settings.finished = true;
                 self.settings.save();
@@ -235,7 +244,8 @@ impl App {
         match e {
             UiEvent::Sfx { sfx, item, looping } => {
                 let at = (*item != 0).then(|| sound_place(&self.game.world, self.view.cam, eye, *item)).flatten();
-                a.sfx(*sfx, *item, *looping, at)
+                let bg = self.game.world.get(*item).is_some_and(|it| BACKGROUND.contains(&it.shape));
+                a.sfx(*sfx, *item, *looping, bg, at)
             }
             UiEvent::Step { sfx, item, run } => {
                 let at = sound_place(&self.game.world, self.view.cam, eye, *item);
@@ -349,6 +359,11 @@ impl App {
 /// The original's sound marker (usecode class SFX): a place's own sounds, wind and the like.
 #[cfg(feature = "audio")]
 const SFX_MARKER: u32 = 712;
+/// Things whose sounds are background sounds, at that level (audio.rs AMBIENT): the sound markers
+/// (the wind on the docks, drips) and the lightning zappers (LITZAPEW, LITZAPNS: Mythran's back
+/// rooms). Ryan: far too loud as other effects.
+#[cfg(feature = "audio")]
+const BACKGROUND: [u32; 3] = [SFX_MARKER, 59, 837];
 
 /// How loud a thing's sound is `d2` (the distance squared, world units) from the camera's spot
 /// (DSFXMAN.C GetVolumeByDistance): full under 10, then a step down at 50 and every 50 to 650,

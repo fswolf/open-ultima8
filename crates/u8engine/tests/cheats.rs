@@ -150,3 +150,22 @@ fn the_developers_menu_opens_only_from_the_panel() {
     assert!(!g.vm().unwrap().dev_menu, "asked once");
     assert_eq!(menu(&mut g), None, "and then an ordinary look again");
 }
+
+/// With the Hackmover on, things in a bag can still be taken out (WORLD.C preDragItem: a
+/// contained item is dragged from its window as any other).
+#[test]
+#[ignore]
+fn the_hackmover_takes_things_out_of_bags() {
+    let Some(mut g) = saved(2) else { return };
+    let pack = g.backpack().unwrap();
+    let inside = g.world.contents(pack)[0];
+    assert!(g.can_pick_up(inside).is_ok(), "without it");
+    g.hackmover = true;
+    assert_eq!(g.can_pick_up(inside), Ok(()), "with it");
+    let a = g.world.get(AVATAR).unwrap();
+    let to = (a.x + 64, a.y, a.z);
+    if g.world.fits(&g.data, inside, to) {
+        g.move_item(inside, Place::Map(to)).unwrap();
+        assert_eq!(g.world.container(inside), None, "out on the map");
+    }
+}

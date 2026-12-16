@@ -520,3 +520,28 @@ fn advancing_into_a_wall_steps_on_the_spot() {
     }
     assert!(frames.len() >= 5, "every frame of it: {frames:?}");
 }
+
+/// Knocked down by a hard fall, then dropping a little further before he's up (slid off where
+/// he landed): the short drop lands him on his feet (GRAVITY.C: his actions are ended and he
+/// lands), and he can walk on, not left lying there for good.
+#[test]
+#[ignore]
+fn knocked_down_then_dropping_again_he_gets_up() {
+    let Some(mut g) = saved(2) else { return };
+    let a = g.world.get(AVATAR).unwrap();
+    g.put_avatar(g.map(), (a.x, a.y, a.z + 40));
+    g.avatar.as_mut().unwrap().knock_down(false);
+    g.fall(AVATAR);
+    for _ in 0..200 {
+        g.update(1.0 / 30.0, &Input::default());
+    }
+    let at = g.world.get(AVATAR).map(|it| (it.x, it.y, it.z)).unwrap();
+    assert_eq!(at.2, a.z, "down on the floor");
+    let moved = (0..8).any(|d| {
+        for _ in 0..30 {
+            g.update(1.0 / 30.0, &Input { dir: Some(d), ..Default::default() });
+        }
+        g.world.get(AVATAR).map(|it| (it.x, it.y, it.z)) != Some(at)
+    });
+    assert!(moved, "he walks on");
+}

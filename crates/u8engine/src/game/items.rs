@@ -661,8 +661,10 @@ impl Game {
         let it = w.get(id).ok_or("It's gone.")?;
         let e = w.entry(w.index(id).ok_or("It's gone.")?);
         if self.hackmover {
-            // (Anything but the Avatar, eggs and what isn't there: WORLD.C preDragItem.)
-            return if id == AVATAR || e.traits.egg || !e.present() { Err("You can't move that.") } else { Ok(()) };
+            // (Anything but the Avatar, eggs and what isn't there, on the map or in something:
+            // WORLD.C preDragItem.)
+            let there = e.present() || w.container(id).is_some();
+            return if id == AVATAR || e.traits.egg || !there { Err("You can't move that.") } else { Ok(()) };
         }
         let tf = self.data.typeflags.get(it.shape);
         // (Nothing of no weight either: tables, beds, doors, thrones; ScummVM's canDrag, and DOS

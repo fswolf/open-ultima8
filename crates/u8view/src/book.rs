@@ -41,6 +41,7 @@ impl App {
             a.change_volume(s.volume - a.volume);
             a.set_ambience(s.ambience);
             (a.sfx_on, a.steps_on, a.voices_on) = (s.effects, s.footsteps, s.voices);
+            a.set_remade(s.soundtrack);
             if !s.music {
                 a.music_off();
             }
@@ -85,6 +86,7 @@ impl App {
         if let Some(a) = &self.audio {
             (s.music, s.effects, s.footsteps, s.voices, s.volume, s.ambience) =
                 (a.music_on(), a.sfx_on, a.steps_on, a.voices_on, a.volume, a.ambience);
+            s.soundtrack = a.remade;
         }
         s
     }
@@ -257,6 +259,18 @@ impl App {
                 ("Music", if a.music_ready { on(a.music_on()) } else { "No SoundFont".into() })
             }
             #[cfg(feature = "audio")]
+            Soundtrack => {
+                let a = audio?;
+                let what = if a.soundtrack.is_empty() {
+                    "Original only"
+                } else if a.remade {
+                    "Remade"
+                } else {
+                    "Original"
+                };
+                ("Soundtrack", what.into())
+            }
+            #[cfg(feature = "audio")]
             Volume => ("Music volume", percent(audio?.volume)),
             #[cfg(feature = "audio")]
             Song => {
@@ -272,7 +286,7 @@ impl App {
             #[cfg(feature = "audio")]
             Ambience => ("Ambient sounds", tenths(audio?.ambience)),
             #[cfg(not(feature = "audio"))]
-            Music | Volume | Song | Effects | Footsteps | Voices | Ambience => {
+            Music | Soundtrack | Volume | Song | Effects | Footsteps | Voices | Ambience => {
                 audio?;
                 return None;
             }
@@ -344,6 +358,13 @@ impl App {
                 }
             }
             Song => self.command(if d < 0 { Command::MusicPrev } else { Command::MusicNext }),
+            Soundtrack =>
+            {
+                #[cfg(feature = "audio")]
+                if let Some(a) = self.audio.as_mut().filter(|a| !a.soundtrack.is_empty()) {
+                    a.set_remade(!a.remade);
+                }
+            }
             Volume | Ambience =>
             {
                 #[cfg(feature = "audio")]

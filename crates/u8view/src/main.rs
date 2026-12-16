@@ -43,6 +43,8 @@ mod panel;
 mod presence;
 mod settings;
 mod slider;
+#[cfg(feature = "audio")]
+mod soundtrack;
 mod touch;
 mod ui;
 mod view;
@@ -137,11 +139,11 @@ struct App {
     mouse_jump: bool,
     /// Draw or put away the weapon (C, double right click on the Avatar).
     combat: bool,
-    /// In combat stance: swing (double left click), kick (double right click), block (left held
-    /// from a single press: `guard`; `last_left` is that press).
+    /// In combat stance: swing (double left click), kick (double right click), block (a single
+    /// press: `guard`, from when it may start; `last_left` is that press).
     attack: bool,
     kick: bool,
-    guard: bool,
+    guard: Option<Instant>,
     last_left: Option<Instant>,
     /// When a right press may start walking: after a moment for the left button (a jump), in
     /// combat after a double click's time (a kick).
@@ -321,7 +323,7 @@ impl App {
             combat: false,
             attack: false,
             kick: false,
-            guard: false,
+            guard: None,
             last_left: None,
             right_wait: None,
             last_right: None,

@@ -26,6 +26,8 @@ struct Voice {
     /// Source samples per output sample.
     step: f64,
     looping: bool,
+    /// A background sound (see [`AMBIENT`]).
+    bg: bool,
     /// Script-set volume (0–1) and placement gains (left, right).
     volume: f32,
     gain: [f32; 2],
@@ -33,11 +35,96 @@ struct Voice {
     ducks: bool,
 }
 
+/// A recording played as a song (a remade soundtrack's MP3: see the soundtrack module),
+/// decoded as it plays, round and round.
+struct Track {
+    format: Box<dyn symphonia::core::formats::FormatReader>,
+    decoder: Box<dyn symphonia::core::codecs::Decoder>,
+    id: u32,
+    /// Decoded (left, right) frames not yet played, and how far into them (source frames).
+    buf: std::collections::VecDeque<[f32; 2]>,
+    pos: f64,
+    /// Source frames per output frame.
+    step: f64,
+    looping: bool,
+}
+
+impl Track {
+    fn open(path: &Path, out_rate: u32, looping: bool) -> Option<Self> {
+        use symphonia::core::{codecs::DecoderOptions, io::MediaSourceStream};
+        let file = std::fs::File::open(path).ok()?;
+        let stream = MediaSourceStream::new(Box::new(file), Default::default());
+        let mut hint = symphonia::core::probe::Hint::new();
+        hint.with_extension("mp3");
+        let probed =
+            symphonia::default::get_probe().format(&hint, stream, &Default::default(), &Default::default()).ok()?;
+        let track = probed.format.default_track()?;
+        let (id, rate) = (track.id, track.codec_params.sample_rate.unwrap_or(44_100));
+        let decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).ok()?;
+        let step = rate as f64 / out_rate as f64;
+        Some(Self { format: probed.format, decoder, id, buf: Default::default(), pos: 0.0, step, looping })
+    }
+
+    /// More frames decoded; at the end, back to the start if looping. False when it's over.
+    fn decode(&mut self) -> bool {
+        use symphonia::core::{audio::SampleBuffer, errors::Error, formats::SeekMode, formats::SeekTo};
+        for _ in 0..2 {
+            while let Ok(packet) = self.format.next_packet() {
+                if packet.track_id() != self.id {
+                    continue;
+                }
+                let buf = match self.decoder.decode(&packet) {
+                    Ok(b) => b,
+                    Err(Error::DecodeError(_)) => continue, // (a bad frame: skipped)
+                    Err(_) => break,
+                };
+                let spec = *buf.spec();
+                let n = spec.channels.count().max(1);
+                let mut samples = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
+                samples.copy_interleaved_ref(buf);
+                self.buf.extend(samples.samples().chunks(n).map(|f| [f[0], f[(n > 1) as usize]]));
+                return true;
+            }
+            let start = SeekTo::Time { time: Default::default(), track_id: Some(self.id) };
+            if !self.looping || self.format.seek(SeekMode::Coarse, start).is_err() {
+                return false;
+            }
+            self.decoder.reset();
+        }
+        false
+    }
+
+    /// Mix into `l` and `r` at `gain`. False once it's over (not looping).
+    fn render(&mut self, gain: f32, l: &mut [f32], r: &mut [f32]) -> bool {
+        for (a, b) in l.iter_mut().zip(r.iter_mut()) {
+            while self.buf.len() < self.pos as usize + 2 {
+                if !self.decode() {
+                    return false;
+                }
+            }
+            let i = self.pos as usize;
+            let f = (self.pos - i as f64) as f32;
+            let (x, y) = (self.buf[i], self.buf[i + 1]);
+            *a += (x[0] * (1.0 - f) + y[0] * f) * gain;
+            *b += (x[1] * (1.0 - f) + y[1] * f) * gain;
+            self.pos += self.step;
+        }
+        let done = (self.pos as usize).min(self.buf.len());
+        self.buf.drain(..done);
+        self.pos -= done as f64;
+        true
+    }
+}
+
 #[derive(Default)]
 struct Mixer {
     seq: Option<music::Sequencer>,
     /// A song to go on to when the one playing (not looping) ends: after the fanfare.
     next: Option<Vec<music::Event>>,
+    /// A recording playing in place of the game's song, its level, and one to go on to.
+    track: Option<Track>,
+    track_gain: f32,
+    next_track: Option<Track>,
     voices: Vec<Voice>,
     sfx_gain: f32,
     /// How far the other sounds are turned down for a voice pack's line (0 to 1, eased).
@@ -46,17 +133,25 @@ struct Mixer {
 
 impl Mixer {
     fn render(&mut self, l: &mut [f32], r: &mut [f32]) {
-        match &mut self.seq {
-            Some(s) => {
+        match (&mut self.track, &mut self.seq) {
+            (Some(t), _) => {
+                l.iter_mut().chain(r.iter_mut()).for_each(|v| *v = 0.0);
+                if !t.render(self.track_gain, l, r) {
+                    self.track = self.next_track.take();
+                }
+            }
+            (None, Some(s)) => {
                 s.render(l, r);
                 if s.finished() {
                     if let Some(next) = self.next.take() {
                         s.play(next);
                         s.looping = true;
+                    } else if self.next_track.is_some() {
+                        self.track = self.next_track.take();
                     }
                 }
             }
-            None => l.iter_mut().chain(r.iter_mut()).for_each(|v| *v = 0.0),
+            (None, None) => l.iter_mut().chain(r.iter_mut()).for_each(|v| *v = 0.0),
         }
         // (Eased over about a tenth of a second, a callback's worth at a time.)
         let want = self.voices.iter().any(|v| v.ducks) as u8 as f32;
@@ -139,15 +234,15 @@ fn gain(vol: f32, pan: f32) -> [f32; 2] {
     [vol * (1.0 - pan.max(0.0) * 0.7), vol * (1.0 + pan.min(0.0) * 0.7)]
 }
 
-/// Is `sfx` a background sound?
+/// Is `sfx` a background sound by itself (looping, or one of [`QUIETER`])?
 fn background(sfx: u16, looping: bool) -> bool {
     looping || QUIETER.contains(&sfx)
 }
 
-/// Effect `sfx`'s volume: what the script set (1 if nothing), less for a background sound
-/// (`ambience`: the player's setting for those, 0 to 1).
-fn sfx_level(sfx: u16, script: Option<f32>, looping: bool, ambience: f32) -> f32 {
-    script.unwrap_or(1.0) * if background(sfx, looping) { AMBIENT * ambience } else { 1.0 }
+/// An effect's volume: what the script set (1 if nothing), less for a background sound (`bg`;
+/// `ambience`: the player's setting for those, 0 to 1).
+fn sfx_level(script: Option<f32>, bg: bool, ambience: f32) -> f32 {
+    script.unwrap_or(1.0) * if bg { AMBIENT * ambience } else { 1.0 }
 }
 const COMBAT_SONG: usize = 98;
 const FANFARE_SONG: usize = 109;
@@ -172,8 +267,11 @@ pub struct Audio {
     pub steps_on: bool,
     /// People's lines spoken from a voice pack (Settings: Voices).
     pub voices_on: bool,
-    /// A SoundFont was found (music can play).
+    /// A SoundFont or a remade soundtrack was found (music can play).
     pub music_ready: bool,
+    /// The remade soundtrack's recordings, and whether they're played (Settings: Soundtrack).
+    pub soundtrack: crate::soundtrack::Soundtrack,
+    pub remade: bool,
     /// Fighting (or dead): the combat music holds, the game's songs wait.
     combat: bool,
     /// Script-set volume per effect.
@@ -223,9 +321,15 @@ impl Audio {
             f => return Err(anyhow!("unsupported audio sample format {f}")),
         };
         stream.play()?;
-        let music_ready = mix.lock().unwrap().seq.is_some();
+        let soundtrack = crate::soundtrack::Soundtrack::find(data, &songs);
+        if !soundtrack.is_empty() {
+            eprintln!("music: a remade soundtrack found");
+        }
+        let music_ready = mix.lock().unwrap().seq.is_some() || !soundtrack.is_empty();
         Ok(Self {
             music_ready,
+            soundtrack,
+            remade: true,
             _stream: stream,
             mix,
             rate,
@@ -253,21 +357,41 @@ impl Audio {
 
     // --- music ---
 
-    /// Play song `i` of `songs` (None = stop).
+    /// The remade soundtrack's recording of song `i` of `songs`, opened, if it's played.
+    fn recording(&self, i: Option<usize>, looping: bool) -> Option<Track> {
+        let path = self.soundtrack.get(self.songs.get(i?)?.index).filter(|_| self.remade)?;
+        Track::open(path, self.rate, looping)
+    }
+
+    /// Play song `i` of `songs` (None = stop): its recording (a remade soundtrack's), else the
+    /// game's own.
     pub fn play(&mut self, i: Option<usize>) {
+        let track = self.recording(i, true);
         let events = i
+            .filter(|_| track.is_none())
             .and_then(|i| self.songs.get(i))
             .and_then(|s| music::parse_xmidi(self.music.as_ref()?.get(s.index)?, 0))
             .unwrap_or_default();
-        let volume = self.volume;
+        let (volume, playing) = (self.volume, track.is_some() || !events.is_empty());
         let mut mix = self.mixer();
-        mix.next = None;
-        let Some(seq) = &mut mix.seq else { return };
-        seq.play(events.clone());
-        seq.looping = true;
-        seq.set_volume(volume);
+        (mix.next, mix.next_track, mix.track, mix.track_gain) = (None, None, track, volume);
+        if let Some(seq) = &mut mix.seq {
+            seq.play(events);
+            seq.looping = true;
+            seq.set_volume(volume);
+        }
         drop(mix);
-        self.current = i.filter(|_| !events.is_empty());
+        self.current = i.filter(|_| playing);
+    }
+
+    /// The remade soundtrack on or off: the song playing starts again as it's now heard.
+    pub fn set_remade(&mut self, on: bool) {
+        if on != self.remade {
+            self.remade = on;
+            if !self.off {
+                self.play(self.current);
+            }
+        }
     }
 
     /// Play MUSIC.FLX entry `index` (what scripts ask for; 0 stops). Leaves it alone if it's already
@@ -301,13 +425,18 @@ impl Audio {
             return;
         }
         self.play(Some(f));
-        let back =
-            music::parse_xmidi(self.music.as_ref().and_then(|m| m.get(self.songs[c].index)).unwrap_or_default(), 0);
+        let back_track = self.recording(Some(c), true);
+        let back = back_track.is_none().then(|| {
+            music::parse_xmidi(self.music.as_ref().and_then(|m| m.get(self.songs[c].index)).unwrap_or_default(), 0)
+        });
         let mut mix = self.mixer();
         if let Some(seq) = &mut mix.seq {
             seq.looping = false;
         }
-        mix.next = back;
+        if let Some(t) = &mut mix.track {
+            t.looping = false; // (the fanfare's own recording, if it has one: once)
+        }
+        (mix.next, mix.next_track) = (back.flatten(), back_track);
     }
 
     /// The Avatar died: its lament (44), and the game's songs wait.
@@ -352,16 +481,15 @@ impl Audio {
     /// The music's volume changed by `d`, kept to the steps (5%).
     pub fn change_volume(&mut self, d: f32) {
         self.volume = (((self.volume + d) / VOLUME_STEP).round() * VOLUME_STEP).clamp(0.0, 1.0);
-        let v = self.volume;
-        if let Some(s) = &mut self.mixer().seq {
-            s.set_volume(v);
-        }
+        self.set_music_level(1.0);
     }
 
     /// The music at `level` (0–1) of its volume, while a film fades it out.
     pub fn set_music_level(&mut self, level: f32) {
         let v = self.volume * level.clamp(0.0, 1.0);
-        if let Some(s) = &mut self.mixer().seq {
+        let mut mix = self.mixer();
+        mix.track_gain = v;
+        if let Some(s) = &mut mix.seq {
             s.set_volume(v);
         }
     }
@@ -369,25 +497,27 @@ impl Audio {
     // --- effects ---
 
     /// Start effect `sfx` (placed at `item` unless 0, at `at`: (volume, pan) where it is now, if
-    /// known); a looping one replaces itself.
-    pub fn sfx(&mut self, sfx: u16, item: ObjId, looping: bool, at: Option<(f32, f32)>) {
-        self.play_sfx(sfx, item, looping, at, 1.0);
+    /// known); a looping one replaces itself. `bg`: from something that makes background sound
+    /// (as well as loops and [`QUIETER`]).
+    pub fn sfx(&mut self, sfx: u16, item: ObjId, looping: bool, bg: bool, at: Option<(f32, f32)>) {
+        self.play_sfx(sfx, item, looping, bg, at, 1.0);
     }
 
     /// A footstep, quieter than other effects (the original's 128 walking, 200 running, of 255),
     /// unless the player turned them off.
     pub fn step(&mut self, sfx: u16, item: ObjId, run: bool, at: Option<(f32, f32)>) {
         if self.steps_on {
-            self.play_sfx(sfx, item, false, at, if run { RUN_STEP } else { WALK_STEP });
+            self.play_sfx(sfx, item, false, false, at, if run { RUN_STEP } else { WALK_STEP });
         }
     }
 
-    fn play_sfx(&mut self, sfx: u16, item: ObjId, looping: bool, at: Option<(f32, f32)>, level: f32) {
+    fn play_sfx(&mut self, sfx: u16, item: ObjId, looping: bool, bg: bool, at: Option<(f32, f32)>, level: f32) {
         if !self.sfx_on {
             return;
         }
         let Some((pcm, rate)) = self.effects.as_mut().and_then(|b| b.clip(sfx as usize)) else { return };
-        let volume = level * sfx_level(sfx, self.sfx_volume.get(&sfx).copied(), looping, self.ambience);
+        let bg = bg || background(sfx, looping);
+        let volume = level * sfx_level(self.sfx_volume.get(&sfx).copied(), bg, self.ambience);
         let step = rate as f64 / self.rate as f64;
         let mut mix = self.mixer();
         if looping {
@@ -395,7 +525,18 @@ impl Audio {
         }
         // (Placed from the start: a far drip doesn't tick at full volume for a frame.)
         let gain = at.map_or([1.0; 2], |(vol, pan)| gain(vol, pan));
-        mix.voices.push(Voice { kind: Kind::Sfx(sfx), item, pcm, pos: 0.0, step, looping, volume, gain, ducks: false });
+        mix.voices.push(Voice {
+            kind: Kind::Sfx(sfx),
+            item,
+            pcm,
+            pos: 0.0,
+            step,
+            looping,
+            bg,
+            volume,
+            gain,
+            ducks: false,
+        });
     }
 
     pub fn stop_sfx(&mut self, sfx: u16, item: Option<ObjId>) {
@@ -407,7 +548,7 @@ impl Audio {
         self.sfx_volume.insert(sfx, v);
         let mut mix = self.mixer();
         for x in mix.voices.iter_mut().filter(|x| x.kind == Kind::Sfx(sfx)) {
-            x.volume = sfx_level(sfx, Some(v), x.looping, self.ambience);
+            x.volume = sfx_level(Some(v), x.bg, self.ambience);
         }
     }
 
@@ -417,7 +558,7 @@ impl Audio {
         let mut mix = self.mixer();
         for x in mix.voices.iter_mut() {
             if let Kind::Sfx(sfx) = x.kind {
-                x.volume = sfx_level(sfx, self.sfx_volume.get(&sfx).copied(), x.looping, self.ambience);
+                x.volume = sfx_level(self.sfx_volume.get(&sfx).copied(), x.bg, self.ambience);
             }
         }
     }
@@ -477,6 +618,7 @@ impl Audio {
             pos: 0.0,
             step,
             looping: false,
+            bg: false,
             volume: 1.2,
             gain: [1.0; 2],
             ducks: false,
@@ -501,6 +643,7 @@ impl Audio {
             pos: 0.0,
             step,
             looping: false,
+            bg: false,
             volume: 1.0,
             gain: [1.0; 2],
             ducks: true,
@@ -522,6 +665,7 @@ impl Audio {
             pos: 0.0,
             step,
             looping: false,
+            bg: false,
             volume: 1.2,
             gain,
             ducks: false,
@@ -652,6 +796,7 @@ mod tests {
             pos: 0.0,
             step,
             looping,
+            bg: false,
             volume: 1.0,
             gain: [1.0, 0.5],
             ducks: false,
@@ -707,17 +852,38 @@ mod tests {
         assert!((peak(&whisper) - 0.4).abs() < 1e-6, "a whisper only raised 4 times");
     }
 
+    /// A remade soundtrack's MP3 plays as it's decoded, in stereo at the output's rate, and
+    /// round again at its end; once, it ends. (`U8_TRACK`: an MP3 to try.)
+    #[test]
+    #[ignore]
+    fn a_recording_plays_round() {
+        let Ok(path) = std::env::var("U8_TRACK") else { return };
+        let mut t = Track::open(Path::new(&path), 48_000, true).unwrap();
+        let (mut l, mut r) = (vec![0.0; 48_000], vec![0.0; 48_000]);
+        let mut secs = 0;
+        while secs < 120 && t.render(1.0, &mut l, &mut r) {
+            secs += 1;
+        }
+        assert_eq!(secs, 120, "round and round");
+        assert!(l.iter().chain(&r).any(|v| v.abs() > 0.01), "and heard");
+        let mut once = Track::open(Path::new(&path), 48_000, false).unwrap();
+        let mut n = 0;
+        while n < 1000 && once.render(1.0, &mut l, &mut r) {
+            n += 1;
+        }
+        assert!(n > 5 && n < 120, "once, then over ({n} s)");
+    }
+
     #[test]
     fn background_sounds_are_quieter() {
         // Ryan: fireplaces (playAmbientSFX's loops) were far too loud next to everything else.
-        assert_eq!(sfx_level(1, None, false, 0.0), 1.0, "other effects aren't background");
-        assert_eq!(sfx_level(0x86, None, true, 1.0), 0.25);
-        assert_eq!(sfx_level(0x86, Some(0.5), true, 1.0), 0.125, "a script's own volume still applies");
-        assert_eq!(sfx_level(0x86, None, true, 0.5), 0.125, "and the player's background level");
-        // And the dripping (one drip at a time) as a background sound too.
-        assert_eq!(sfx_level(0xa3, None, false, 1.0), 0.25);
-        // And the hourglass's tick.
-        assert_eq!(sfx_level(0x7a, None, false, 1.0), 0.25);
+        assert_eq!(sfx_level(None, false, 0.0), 1.0, "other effects aren't background");
+        assert_eq!(sfx_level(None, true, 1.0), 0.25);
+        assert_eq!(sfx_level(Some(0.5), true, 1.0), 0.125, "a script's own volume still applies");
+        assert_eq!(sfx_level(None, true, 0.5), 0.125, "and the player's background level");
+        assert!(background(0x86, true) && !background(1, false), "loops are");
+        // And the dripping (one drip at a time) and the hourglass's tick.
+        assert!(background(0xa3, false) && background(0x7a, false));
     }
 
     /// The Guardian's lines (barked from object 666) are recorded in SOUND/E666.FLX.

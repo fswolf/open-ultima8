@@ -12,7 +12,8 @@
 <p align="center">
   <a href="../../releases/latest"><b>Download</b></a> ·
   <a href="#getting-started">Getting started</a> ·
-  <a href="#controls">Controls</a> ·
+  <a href="#voice-packs">Voice packs</a> ·
+  <a href="#orchestral-soundtrack">Orchestral soundtrack</a> ·
   <a href="#steam-deck-and-rog-ally">Steam Deck</a> ·
   <a href="#building-from-source">Build it yourself</a> ·
   <a href="https://youtu.be/ZoKZ4VHBxGg">Watch it play</a> ·
@@ -47,14 +48,18 @@ it look and handle as if it were made this decade.
   button the mouse and keyboard have is on the pad. Plug it in or out while you play.
 - **Readable.** Books and scrolls in a clean book typeface at your screen's full resolution;
   speech placed over whoever's speaking, and hidden when they're on another floor.
-- **Quieter.** Fireplaces, dripping water and other background sounds well below other effects, fading fast with distance, with their own "Ambient sounds" level in the settings. Footsteps (the original's) at half volume walking, and a switch to turn them off.
+- **Voices and music (optional).** Voice packs give the game's people spoken lines, and the
+  game can play Dustin Naegel's orchestral re-arrangement of its soundtrack. See
+  [Voice packs](#voice-packs) and [Orchestral soundtrack](#orchestral-soundtrack).
+- **Quieter.** Fireplaces, wind, drips and other background sounds well below other effects,
+  with their own level in the settings; footsteps can be turned off.
 - **Lost content, if you want it.** An option (off by default) puts back pieces the original has
   every word and picture for but never links up: the Key of the Necromancer, the walking dead,
   lines for Mordea's death. See [Restored content](#restored-content).
 - **Every setting in one place.** F1 opens a settings panel with tabs for video, sound,
   controls and the game, plus a list of every control; keys, mouse, pad or touch work it.
-- **Little extras.** Discord status (where you are, what you're doing), quick save/load,
-  remembered settings, a health and mana gauge, and a picker that asks where your game is.
+- **Little extras.** Discord status, quick save/load, a health and mana gauge, and a picker
+  that asks where your game is.
 
 <table>
   <tr>
@@ -86,130 +91,42 @@ Keep `U8.EXE` in the game folder: the weapon table is read out of it.
 menu (`--remove` takes it out again). **On macOS**, put the game folder (or `U8`) next to
 `Open Ultima8.app`; the first time, right-click the app and choose Open (it isn't notarized).
 
-**Music** plays through any General MIDI SoundFont (`.sf2`, for example GeneralUser GS or
-FluidR3_GM). Windows and macOS don't come with one: put the `.sf2` in the game folder, next to
-the program (or the `.app`), or in the settings folder (`%APPDATA%\open-ultima8` on Windows,
-`~/.config/open-ultima8` elsewhere); macOS's `~/Library/Audio/Sounds/Banks` works too. On Linux
-the usual system places are searched (Fedora: `sudo dnf install fluid-soundfont-gm`), and
-`$U8_SOUNDFONT` points at one anywhere. Without one the game says so and plays without music;
-sound effects and voices need nothing extra.
+**Music** needs a General MIDI SoundFont (`.sf2`, for example GeneralUser GS or FluidR3_GM).
+Linux usually has one (Fedora: `sudo dnf install fluid-soundfont-gm`); on Windows and macOS put
+the `.sf2` in the game folder or next to the program. `$U8_SOUNDFONT` points at one anywhere.
+Without one the game plays without music (or with the
+[orchestral soundtrack](#orchestral-soundtrack) only).
 
-**Other languages.** A German, French or Spanish install plays in its own language: its
-scripts (all the words), the intro's subtitles, the credits and its speech, wherever it has
-them. With more than one language installed, Settings → Game → Language picks (from the next
-start). The languages of the fan-made U8 Multilingual Patch (its two-letter files, such as
-`PtUSECOD.FLX` and `SpUSECOD.FLX`) are found too, however many it holds; as in its DOS game, they
-play once picked there.
+**Other languages.** A German, French or Spanish install plays in its own language, and the
+languages of the fan-made U8 Multilingual Patch are found too: pick one in Settings → Game →
+Language.
 
 ### Steam Deck and ROG Ally
-
-> [!TIP]
-> **Since 0.5: controller and touch screen support.** Play Pagan on a handheld, or with any Xbox-style pad.
-> Tell us how it plays on yours, on [Discord](https://discord.gg/zCP5wZm5VZ) or in [Issues](../../issues).
 
 **Steam Deck** (or any Linux handheld):
 
 1. In Desktop Mode, unpack the **Linux** package next to your game.
 2. In Steam, choose *Add a Non-Steam Game* and pick `u8view`.
 3. In Game Mode, give it the **Gamepad** controller layout (Steam Input), so the built-in controls
-   show up as an ordinary pad. The touch screen works too (see [Controls](#controls)).
+   show up as an ordinary pad. The touch screen works too.
 
 **ROG Ally** (Windows): use the **Windows** package. The built-in controller is already an Xbox
 pad, so there's nothing to set up.
 
 **Back paddles** (Deck L4/L5/R4/R5, Ally M1/M2) aren't used by the game, but Steam Input or
-Armoury Crate can map them to any key. The full button layout is under [Controls](#controls).
+Armoury Crate can map them to any key.
 
 ## Controls
 
-The mouse works as in the original: the pointer is an arrow out from the Avatar, and the further
-out, the faster you go.
+The original's controls: the mouse pointer is an arrow out from the Avatar, hold the right
+button to walk that way (further out: faster), both buttons to jump, left click to look,
+double-click to use, and in combat a double click swings. Keyboard (arrows or WASD, Space to
+jump, C for the weapon, I and Z for the backpack and paperdoll), a controller and a touch screen
+all work too. **F1 → Keys** lists every control.
 
-| Mouse | Does |
-|---|---|
-| hold **right** | move the way the pointer points from where he stands, at the original's pace. Close to him: careful steps (at an edge he teeters; the next step that way goes over), at the view's edge: run (from the second step), between: walk, as in the original. Pointing well round, he turns about first, looking over his shoulder |
-| tap **right** | one step (careful with a short arrow), or turn to face the pointer |
-| **both buttons** | jump. Standing: onto what's in front if it's in reach; short arrow: straight up; else towards the pointer, landing on it if it's something to stand on and he's strong enough, otherwise just a shrug. Running: a running leap. Leaping into a wall can hurt (running into one doesn't: he tries a slower move, or a little to the side, and else stops) |
-| keep **right** held as you fall | you may catch a ledge: **both buttons** pull up, letting go of **right** drops |
-| **left click** / **double-click** | look at / use (doors, levers, signs, people, a body to search it) |
-| **left click** in combat | swing towards the pointer; hold to block |
-| **double right-click** on the Avatar | draw or put away your weapon |
-| **double right-click** elsewhere in combat | kick |
-| **middle drag** | pan the camera (**F6** or **Home** to come back) |
-| **wheel** | zoom |
-
-| Key | Does |
-|---|---|
-| **arrows / WASD** | walk (hold **Shift** to run); held as you fall, you may catch a ledge |
-| **Space** | jump (hanging from a ledge: pull up) |
-| **C** | weapon out / away |
-| **1-9** | pick a reply |
-| **I / Z** | backpack / paperdoll (equipment and stats) |
-| **K** | use the keyring you carry, wherever it is in your bags |
-| **J** | the diary, to save (Esc → Read Diary loads) |
-| **Esc** | the game menu; first puts away pages and open windows (speech stays: click to move it on) |
-| **Backspace** | put away pages and speech |
-| **Space or → / ←** | a book's next pages / the ones before (or click; the left page's turned-up corner goes back) |
-| **F7 / F8** | quick save / quick load |
-| **Alt-X** or **Ctrl-Q** | quit |
-| **Alt-H** | swap mouse buttons (left-handed) |
-| **+ / -** | zoom |
-| **F1** | settings: every option, and a list of the controls |
-| **F2** | look (upscaler) |
-| **F3 / F4** | see inside buildings / roofs |
-| **F6** | follow the Avatar / free camera |
-| **F9** | stop all scripts (if a scene ever leaves you stuck) |
-| **F10 / [ ]** | colour fix (if the picture looks washed out) / brightness |
-| **F11** | full screen |
-| **P / Shift-P** | music / sound effects on/off |
-| **N / Shift-N** | next / previous song |
-
-| Controller (Xbox names) | Does |
-|---|---|
-| **left stick** | walk the way it leans: a little for careful steps, halfway to walk, all the way to run |
-| **D-pad** | walk like the arrow keys; in menus, move the choice; in a conversation, point at the next reply; in a book, turn pages |
-| **right stick** | move the pointer (faster the further it leans) |
-| **A** | the left mouse button: tap to look, double tap to use, hold to drag; in combat, swing; in menus, choose |
-| **X** | use what's under the pointer |
-| **RT** | the right mouse button: walk towards the pointer |
-| **LT** | jump |
-| **B** | put away pages and speech (back, in menus) |
-| **Y / LB / RB** | backpack / paperdoll / weapon out or away |
-| **Start / Back** | the game menu / the diary |
-| **L3 / R3** | recentre the camera / put the pointer back on the Avatar |
-
-| Touch screen | Does |
-|---|---|
-| **tap** / **double tap** | look at / use (as left click / double click; menus, books, replies and windows too) |
-| **press and slide** on a thing | drag it (into a bag, onto the paperdoll, onto the floor) |
-| **hold** on open ground | walk towards your finger (near: careful steps, further: walk, far: run) |
-| **second finger tap** while walking | jump, the way you walk |
-| **pinch** | zoom |
-| **two finger tap** | the right button's tap (one careful step; on the Avatar, twice: weapon out or away) |
-| **buttons on the right edge** | menu, backpack, paperdoll, combat (shown once you touch the screen; F1 → Controls → Touch screen buttons) |
-
-In Game Mode Steam may pass touches on as mouse clicks instead: taps still look and use there,
-but holding to walk and the two finger gestures need the touches themselves.
-
-The mouse, the pad and the touch screen share one pointer: whichever moved it last has it. Saving with a pad names
-the save for you (where you are and the day); A takes it. The back paddles (Deck L4/L5/R4/R5, Ally
-M1/M2) aren't used: map them in Steam Input if you like.
-
-**In windows:** click looks, double-click uses (opens bags), drag things between windows, onto
-the paperdoll to wear or wield them, or out into the world. While dragging, a see-through
-outline shows where it will go; the pointer turns to a target where it would be thrown (out of
-reach) and to a red cross where it won't go, as in the original. Drag a window by its frame;
-double-click the frame to close it. The button under the paperdoll's stats shows the health and
-mana gauge.
-
-The **settings panel** (F1, or Esc → Options) sits over the game with tabs: Graphics (upscaler,
-menu and text size, zoom, full screen, brightness, colour correction, smooth camera), Sound (music, volume,
-song, effects, footsteps on or off, ambient sounds), Controls (mouse hand, the controller's pointer speed, dead
-zone and walking stick, touch screen buttons), Game (dialogue choices, speech font, see inside, roofs, camera,
-climbing, containers, cheats, Discord status) and Keys (every control on keyboard, mouse, pad and touch). Up and down
-choose, left and right change, Tab or Q and E switch tabs; the mouse, a pad (D-pad, A, LB/RB,
-B) and touch work it too. Settings are remembered in `open-ultima8/settings.cfg` under
-`~/.config` on Linux and macOS, and under `%APPDATA%` on Windows.
+**Esc** is the game's menu, **F1** the settings: graphics, sound, controls and game options,
+remembered between runs (in `open-ultima8/settings.cfg` under `~/.config`, or `%APPDATA%` on
+Windows).
 
 <p align="center">
   <img src="docs/screenshots/settings.jpg" width="720" alt="The settings panel over the castle: Video, Sound, Controls, Game and Keys tabs">
@@ -217,14 +134,10 @@ B) and touch work it too. Settings are remembered in `open-ultima8/settings.cfg`
 
 ## Saves
 
-Saves use the original's format, in the game's own `SAVEGAME` folder, and the diary is the
-original's: **Read Diary** loads and **Write Diary** saves (J opens it to write), twelve entries
-over two spreads (the page corners or the arrow keys turn them). Entry 1, "The Beginning...",
-starts a new game; the original's saves show under the same entries as in DOS. The quick save
-(F7/F8) sits outside it. Anything the engine doesn't model yet is kept exactly as it was loaded.
-The first time a slot made by the original is overwritten, a backup is kept as `U8SAVE.nnn.bak`.
-The few things the original's format has no room for (progress towards your next stat point,
-hunger, hanging from a ledge...) go in a small `U8SAVE.nnn.ou8` beside the save.
+Saves use the original's format in the game's own `SAVEGAME` folder, so they load in DOS too,
+and the diary is the original's: **Read Diary** loads, **Write Diary** saves, F7 and F8 quick
+save and load. The first time a save made by the original is overwritten, a `.bak` copy is kept.
+The few things the original's format has no room for go in a small `.ou8` file beside the save.
 
 ## Restored content
 
@@ -240,17 +153,11 @@ exactly as the original. It can be turned on mid-game; pieces for the map you're
 
 ### How it was done
 
-- **Nothing new is added.** Every word, picture and script used is already in your own game files.
-  We only supply the missing link: setting one of the game's own story flags, or putting one of
-  its own items somewhere. No dialogue was written.
-- **Your saves stay ordinary.** Only the game's own flags and shapes are used, so a save made with
-  it on still loads in the original under DOSBox.
-- **Each piece happens once.** What has been put in is noted in the save's small `.ou8` file, so
-  loading a save never puts an item down twice, even after playing on in DOS.
-- **Every branch was read first.** Before a story flag was switched on, every conversation behind
-  it was walked through to make sure no talk the main story needs is cut off.
-- **Turning it off** stops anything new from happening. What already happened in that save stays,
-  and the walking dead (below) still go back at the end of their day.
+- **Nothing new is added.** Every word, picture and script used is already in your game files;
+  we only supply the missing link (one of the game's own story flags, or one of its own items
+  put somewhere). No dialogue was written.
+- **Your saves stay ordinary**, and still load in the original under DOSBox.
+- **Turning it off** stops anything new from happening; what already happened in that save stays.
 
 ### What was restored
 
@@ -269,27 +176,36 @@ those people would never speak again.
 
 ## Voice packs
 
-A mod being tried out: spoken lines for characters who only had text, in English. They're a
-download of their own beside the game's on each release (`open-ultima8-<version>-voices.zip`),
-and in the repo's [`voice-packs`](voice-packs) folder: **Devon, Queen Mordea, Salkind, Darion,
-Bentic, Mythran, Beren, Jenna, Tarna, Rhian, Shaana, Toran and Vividos**, made with ElevenLabs.
+Spoken lines for characters who only ever had text, in English, made with ElevenLabs:
+**Devon, Queen Mordea, Salkind, Darion, Bentic, Mythran, Beren, Jenna, Tarna, Rhian, Shaana,
+Toran, Vividos, Orlok and Xavier**, every line they have. More are on the way.
 
-- **Installing:** unzip the voices download next to the program (on macOS next to the app), so
-  its `voice` folder sits beside it. A `.voice` file per character goes in that `voice` folder, in
-  the settings folder (`~/.config/open-ultima8/voice`, `%APPDATA%\open-ultima8\voice` on Windows),
-  or in `voice-packs` next to your `U8` folder. Add or remove characters by adding or removing
-  their file.
-- **In the game:** a voiced line plays its clip, and the text stays up until the clip ends.
-  Other sounds dip while someone speaks. Clicking the text moves the voice on with it. Lines
-  that say your name are spoken without it; the text still shows it.
-- **Turning it off:** Settings → Sound → **Voices**. It reads "No voice pack" when none was
-  found. Lines without a clip show as text, as before.
-- **Making one:** a `.voice` file is an ordinary zip (rename it to `.zip` to look inside).
-  Inside: `speaker.txt` with the NPC's number and a name (`7 mordea`), or `s` and a shape for
-  someone with no number (`s97 toran`), and an MP3 per line, named by a hash of the line it
-  speaks: that's how the game finds the clip for a line. Any zip tool can make one. Or `u8tool voicepack <folder> <out>` packs a folder of clips per speaker
-  (listed in its `speakers.txt` the same way) into `.voice` files; while you're making a pack,
-  the game also plays such a folder as it is.
+- **Installing:** download `voice-pack.zip` from the [release](../../releases/latest) and unzip it
+  next to the program (on macOS next to the app), so its `voice` folder sits beside it.
+- **In the game:** a voiced line plays its clip and the text stays up until it ends; other sounds
+  dip while someone speaks, and clicking the text moves the voice on with it. Lines that say your
+  name are spoken without it. Settings → Sound → **Voices** turns them off.
+- **Making one:** each character is one `.voice` file, an ordinary zip: `speaker.txt` (the NPC's
+  number and a name, `7 mordea`, or `s` and a shape for someone with no number, `s97 toran`) and an
+  MP3 per line, named by a hash of the line. `u8tool voicepack <folder> <out>` builds them from a
+  folder of clips per speaker; see [`voice-packs`](voice-packs).
+
+## Orchestral soundtrack
+
+[**Ultima VIII: Pagan - Orchestral Re-Arrangement**](https://dustinnaegel.bandcamp.com/album/ultima-viii-pagan-orchestral-re-arrangement)
+by **Dustin Naegel** remakes the game's music for orchestra. The game can play it in place of the
+MIDI music.
+
+1. Get the album from [Bandcamp](https://dustinnaegel.bandcamp.com/album/ultima-viii-pagan-orchestral-re-arrangement)
+   (MP3) and unzip it into a folder called `music` next to your game folder, next to the program
+   (on macOS next to the app) or in the settings folder. Leave the file names as they are.
+2. Play. Each area's song is the orchestral one; the few short cues the album has no version of
+   (the victory fanfare and a handful of story stings) play from the game as before.
+3. Settings → Sound → **Soundtrack** switches between it and the original.
+
+Any other soundtrack works the same way with a `tracks.txt` in the `music` folder, one line per
+song: the game's song name (as Settings → Sound → Song shows it) or its number, then the file
+(`tenebrae My Tenebrae.mp3`).
 
 ## What works
 
@@ -358,8 +274,9 @@ monsters, jumping and climbing, music, sound and voices, the intro and ending fi
 - Optional enhanced speech text (Settings → Game → Speech font, Speech text size): speech and replies in a
   clean modern typeface, small to huge, in each speaker's colour. Off by default: the
   original's fonts.
-- Background loops (fires, water drips) at half volume. The original plays them twice as loud as
-  everything else.
+- Background sounds (fires, wind, drips, Mythran's sparks) well below other effects, with their
+  own level. The original plays them as loud as everything else.
+- Voice packs and the orchestral soundtrack, both optional.
 - Speech and sound from another floor (the hall under the roof you're on) are hidden.
 - The health and mana gauge is drawn twice as big.
 - The Spell of Resurrection book shows its own text (some versions of the game show the wrong book).
@@ -483,6 +400,9 @@ How the pieces fit and where to add things: [ARCHITECTURE.md](ARCHITECTURE.md).
   Hyperlegible** by the Braille Institute (both SIL Open Font License;
   [crates/u8view/assets/OFL.txt](crates/u8view/assets/OFL.txt)).
 - The voice packs' voices were made with **ElevenLabs**.
+- The orchestral soundtrack is **Dustin Naegel**'s
+  ([Bandcamp](https://dustinnaegel.bandcamp.com/album/ultima-viii-pagan-orchestral-re-arrangement));
+  it isn't included, get it from him.
 - Ultima VIII: Pagan was made by Origin Systems. Ultima is a trademark of Electronic Arts. This
   is an unofficial fan project, not affiliated with or endorsed by Electronic Arts.
 

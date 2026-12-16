@@ -476,7 +476,7 @@ impl App {
             PlaySfx => {
                 #[cfg(feature = "audio")]
                 if let Some(a) = &mut self.audio {
-                    a.sfx(st.sfx as u16, 0, false, None);
+                    a.sfx(st.sfx as u16, 0, false, false, None);
                 }
                 return;
             }

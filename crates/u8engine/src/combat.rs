@@ -58,7 +58,13 @@ impl Game {
     pub(crate) fn swing(&mut self, who: ObjId, dir: usize, range: i32) -> bool {
         let target = self.swing_target(who, dir, range);
         if let Some(t) = target {
-            self.receive_hit(t, who, dir, 0, 0);
+            // (From the striker's way to it, not the way he faces: ANIMPRIM.C passes no way, and
+            // receiveHit takes the way to the striker. It staggers back from him.)
+            let from = match (self.world.get(who), self.world.get(t)) {
+                (Some(a), Some(b)) => crate::geom::dir_towards(b.x - a.x, b.y - a.y) as usize,
+                _ => dir,
+            };
+            self.receive_hit(t, who, from, 0, 0);
             // (ANIMCALL.C hitAnimCall: a skull that lands a blow bursts; the Avatar's weapon,
             // not kicking, has its own effect.)
             match self.world.get(who).map(|it| it.shape) {
@@ -196,7 +202,7 @@ impl Game {
             match target {
                 AVATAR => {
                     if let Some(a) = self.avatar.as_mut() {
-                        a.hurt(damage >= HEAVY);
+                        a.hurt(damage >= HEAVY, (dir + 4) % 8);
                     }
                 }
                 _ if self.staggers(target, fighting, engaged, kicked) => {

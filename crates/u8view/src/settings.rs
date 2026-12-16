@@ -20,6 +20,8 @@ pub struct Settings {
     pub footsteps: bool,
     /// People's lines spoken, where a voice pack has them.
     pub voices: bool,
+    /// A remade soundtrack played, where one is found.
+    pub soundtrack: bool,
     /// 0–1.
     pub volume: f32,
     /// Background sounds (fires, drips, fountains), 0–1.
@@ -73,6 +75,7 @@ impl Default for Settings {
             effects: true,
             footsteps: true,
             voices: true,
+            soundtrack: true,
             volume: 0.5,
             ambience: 0.5,
             cutaway: true,
@@ -138,6 +141,7 @@ impl Settings {
                 "effects" => s.effects = on,
                 "footsteps" => s.footsteps = on,
                 "voices" => s.voices = on,
+                "soundtrack" => s.soundtrack = v != "original",
                 "volume" => s.volume = v.parse::<f32>().map_or(s.volume, |x| x.clamp(0.0, 1.0)),
                 "ambience" => s.ambience = v.parse::<f32>().map_or(s.ambience, |x| x.clamp(0.0, 1.0)),
                 "cutaway" => s.cutaway = on,
@@ -178,7 +182,7 @@ impl Settings {
              version = 2\nupscaler = {}\nscale = {}\nzoom = {:.2}\nclassic_text = {}\nmusic = {}\neffects = {}\nfootsteps = {}\nvoices = {}\nvolume = {:.2}\nambience = {:.1}\n\
              cutaway = {}\nsmooth_camera = {}\nfullscreen = {}\nleft_handed = {}\ngamma = {:.1}\ncolour_fix = {}\ncheats = {}\nrestored = {}\nclimbing = {}\ncontainers = {}\n\
              discord = {}\ndata = {}\nfinished = {}\npad = {}\npad_speed = {:.1}\npad_deadzone = {:.2}\nswap_sticks = {}\ntouch_buttons = {}\nlanguage = {}\n\
-             speech_font = {}\nspeech_size = {}\n",
+             speech_font = {}\nspeech_size = {}\nsoundtrack = {}\n",
             self.upscaler,
             self.scale,
             self.zoom,
@@ -209,7 +213,8 @@ impl Settings {
             self.touch_buttons,
             self.language,
             self.speech_font,
-            self.speech_size
+            self.speech_size,
+            if self.soundtrack { "remade" } else { "original" },
         )
     }
 
@@ -270,6 +275,7 @@ mod tests {
             classic_containers: false,
             footsteps: false,
             voices: false,
+            soundtrack: false,
             speech_font: true,
             speech_size: 3,
             ..Default::default()

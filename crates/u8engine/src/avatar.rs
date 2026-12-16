@@ -363,9 +363,12 @@ impl Avatar {
         }
     }
 
-    /// Landed from a fall that didn't hurt (GRAVITY.C): down on his feet.
+    /// Landed from a fall that didn't hurt (GRAVITY.C): down on his feet. Down from a hurt fall
+    /// before (slid off where he landed), the getting up is ended with the rest (GRAVITY.C
+    /// killAnimProcesses): he lands standing, not left lying for good.
     pub fn land(&mut self) {
         self.stop();
+        self.down = false;
         self.queue(action::LAND, None);
         if self.combat {
             self.queue(action::COMBAT_STAND, None);
@@ -382,16 +385,16 @@ impl Avatar {
         self.swing.take()
     }
 
-    /// Struck (not while blocking, hanging on or down): a light blow staggers him back; a
-    /// heavy one only stops what he was doing (ITEM.C).
-    pub fn hurt(&mut self, heavy: bool) {
+    /// Struck (not while blocking, hanging on or down): a light blow staggers him back, facing
+    /// `towards` (where it came from); a heavy one only stops what he was doing (ITEM.C).
+    pub fn hurt(&mut self, heavy: bool, towards: usize) {
         if self.blocking || self.hanging || self.down {
             return;
         }
         self.stop();
         self.stopped = true;
         if !heavy {
-            self.then.extend([(action::STUMBLE, None), (self.stance(), None)]);
+            self.then.extend([(action::STUMBLE, Some(towards)), (self.stance(), None)]);
         }
     }
 
