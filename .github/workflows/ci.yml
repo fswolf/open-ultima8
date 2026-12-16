@@ -100,8 +100,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: open-ultima8-macos, path: "dist/*.tar.gz" }
 
-  # The voice packs, a download of their own with their own version (voice-packs/VERSION): a
-  # voice folder of .voice files, unzipped next to the program (on macOS next to the app).
+  # The voice packs, a download of their own (open-ultima8-voice-pack.zip, the same name as on
+  # itch.io; its version, voice-packs/VERSION, shows on itch): a voice folder of .voice files,
+  # unzipped next to the program (on macOS next to the app).
   voices:
     needs: check
     if: github.event_name != 'pull_request'
@@ -109,9 +110,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          v=$(tr -d '[:space:]' < voice-packs/VERSION)
           mkdir -p dist/voice && cp voice-packs/*.voice dist/voice/
-          cd dist && zip -q -r open-ultima8-voice-pack-$v.zip voice
+          cd dist && zip -q -r open-ultima8-voice-pack.zip voice
       - uses: actions/upload-artifact@v4
         with: { name: open-ultima8-voices, path: "dist/*.zip" }
 
@@ -138,6 +138,8 @@ jobs:
       BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
       ITCH_GAME: fswolf/open-ultima8
     steps:
+      - uses: actions/checkout@v4
+        with: { path: src, sparse-checkout: voice-packs/VERSION, sparse-checkout-cone-mode: false }
       - uses: actions/download-artifact@v4
         with: { path: packages, merge-multiple: true }
       - name: Push to itch.io
@@ -155,7 +157,5 @@ jobs:
             ./butler/butler push "up/$p" "$ITCH_GAME:$ch" --userversion "$v"
           done
           # (The voice pack: its own channel and version; itch names it open-ultima8-voice-pack.)
-          f=$(ls packages/open-ultima8-voice-pack-*.zip)
-          pv=${f##*-voice-pack-}
-          unzip -q "$f" -d up/voice-pack
-          ./butler/butler push up/voice-pack "$ITCH_GAME:voice-pack" --userversion "${pv%.zip}"
+          unzip -q packages/open-ultima8-voice-pack.zip -d up/voice-pack
+          ./butler/butler push up/voice-pack "$ITCH_GAME:voice-pack" --userversion "$(tr -d '[:space:]' < src/voice-packs/VERSION)"

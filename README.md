@@ -180,10 +180,10 @@ Spoken lines for characters who only ever had text, in English, made with Eleven
 **Devon, Queen Mordea, Salkind, Darion, Bentic, Mythran, Beren, Jenna, Tarna, Rhian, Shaana,
 Toran, Vividos, Orlok, Xavier and Aramina**, every line they have. More are on the way.
 
-- **Installing:** download `open-ultima8-voice-pack-<version>.zip` from the
-  [release](../../releases/latest) and unzip it next to the program (on macOS next to the app),
-  so its `voice` folder sits beside it. The pack has its own version, going up as characters
-  are added.
+- **Installing:** download `open-ultima8-voice-pack.zip` from the
+  [latest release](../../releases/latest) (or itch.io) and unzip it next to the program (on
+  macOS next to the app), so its `voice` folder sits beside it. The pack has its own version
+  (shown on itch.io), going up as characters are added.
 - **In the game:** a voiced line plays its clip and the text stays up until it ends; other sounds
   dip while someone speaks, and clicking the text moves the voice on with it. Lines that say your
   name are spoken without it. Settings → Sound → **Voices** turns them off.
@@ -337,8 +337,8 @@ Without sound: `cargo run --release -p u8view --no-default-features`.
 
 **Packages.** Every push to `main` builds the Linux, Windows and macOS packages on GitHub Actions
 (download them from the run's page), and pushing a tag like `v0.2.0` publishes them as a release.
-A tag like `voice-pack-0.6.5` (matching `voice-packs/VERSION`) publishes only the voice pack, to
-GitHub and itch.io, without building the game.
+A tag like `voice-pack-0.6.5` (matching `voice-packs/VERSION`) publishes only the voice pack,
+onto the latest release and to itch.io, without building the game.
 To make them on your own Linux machine:
 
 ```sh

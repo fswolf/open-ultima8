@@ -1,11 +1,13 @@
 # The voice pack on its own, without building the game: a tag like voice-pack-0.6.5 (the same
-# as voice-packs/VERSION) zips voice-packs/*.voice as open-ultima8-voice-pack-<version>.zip
-# (a voice folder, unzipped next to the program), makes a GitHub release of its own (not marked
-# latest: the game's stays the download) and pushes it to itch.io's voice-pack channel.
+# as voice-packs/VERSION), or a manual run from the Actions tab. It zips voice-packs/*.voice as
+# open-ultima8-voice-pack.zip (a voice folder, unzipped next to the program), puts it on the
+# game's latest release in place of the one there, and pushes it to itch.io's voice-pack
+# channel with its version. The same file name in both places.
 name: voice pack
 on:
   push:
     tags: ["voice-pack-*"]
+  workflow_dispatch:
 
 jobs:
   publish:
@@ -14,20 +16,20 @@ jobs:
     env:
       BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
       ITCH_GAME: fswolf/open-ultima8
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - name: Pack
         run: |
           v=$(tr -d '[:space:]' < voice-packs/VERSION)
-          [ "$v" = "${GITHUB_REF_NAME#voice-pack-}" ] || { echo "voice-packs/VERSION is $v, the tag says ${GITHUB_REF_NAME#voice-pack-}"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$v" != "${GITHUB_REF_NAME#voice-pack-}" ]; then
+            echo "voice-packs/VERSION is $v, the tag says ${GITHUB_REF_NAME#voice-pack-}"; exit 1
+          fi
           echo "v=$v" >> "$GITHUB_ENV"
           mkdir -p up/voice-pack/voice && cp voice-packs/*.voice up/voice-pack/voice/
-          (cd up/voice-pack && zip -q -r ../../open-ultima8-voice-pack-$v.zip voice)
-      - uses: softprops/action-gh-release@v2
-        with:
-          name: Voice pack ${{ env.v }}
-          files: open-ultima8-voice-pack-*.zip
-          make_latest: false
+          (cd up/voice-pack && zip -q -r ../../open-ultima8-voice-pack.zip voice)
+      - name: Onto the game's latest release
+        run: gh release upload "$(gh release view --json tagName -q .tagName)" open-ultima8-voice-pack.zip --clobber
       - name: Push to itch.io
         run: |
           [ -n "$BUTLER_API_KEY" ] || { echo "no BUTLER_API_KEY: skipped"; exit 0; }
