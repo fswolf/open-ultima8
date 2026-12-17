@@ -301,7 +301,8 @@ please [report it](../../issues).
   menu (create items, cast any spell, set the time, jump ahead in the story).
 - **Teleport:** to any NPC by number, to any place (X, Y, Z, map), to a map's teleport egg.
 - **People:** set someone on someone, send someone somewhere (both picked with the pointer), make a
-  monster, end every fight nearby, see and change anyone's stats.
+  monster, end every fight nearby, see and change anyone's stats (the Avatar's too), dead or alive.
+  Named people show their name by their number, and a line under the rows says what each does.
 - **Things:** drop every weapon, bombs, every armour; see a thing's stats and change its quality.
 - **World:** the hour, any usecode flag by its bit number, footpads and egg bounds drawn on the map,
   play any sound effect or song.

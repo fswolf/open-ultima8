@@ -40,6 +40,7 @@ pub enum Cheat {
     PInt,
     PHp,
     PMana,
+    PDead,
     Weapons,
     Bombs,
     Armour,
@@ -65,7 +66,7 @@ pub const ON_TAB: [&[Cheat]; 5] = {
     [
         &[Hackmover, Hardiness, Str, Dex, Int, Restore, Die, DevMenu],
         &[Npc, ToNpc, X, Y, Z, Map, ToPlace, EggMap, Egg, ToEgg],
-        &[SetOn, SendTo, Monster, MakeMonster, EndFights, Person, PStr, PDex, PInt, PHp, PMana],
+        &[SetOn, SendTo, Monster, MakeMonster, EndFights, Person, PStr, PDex, PInt, PHp, PMana, PDead],
         &[Weapons, Bombs, Armour, Thing, TShape, TQuality, TKind, TFlags],
         &[Hour, FlagBit, FlagBits, FlagValue, Footpads, EggBounds, Sfx, PlaySfx, Song, PlaySong],
     ]
@@ -176,6 +177,51 @@ fn most(c: Cheat) -> u32 {
     }
 }
 
+/// What a row does (the panel's line under the rows).
+fn note(c: Cheat) -> &'static str {
+    use Cheat::*;
+    match c {
+        Hackmover => "Move and use anything, however heavy, far or fixed.",
+        Hardiness => "Normal; can't die (hurt, never below 1 hit point); can't be hurt.",
+        Str | Dex | Int => "The Avatar's own. Type a number or step it.",
+        Restore => "Hit points and mana back to full.",
+        Die => "The Avatar is killed, as by a blow.",
+        DevMenu => "The original developers' menu: items, spells, time, story jumps.",
+        Npc => "Type an NPC's number (named people show their name).",
+        ToNpc => "Teleport to wherever that NPC is now.",
+        X | Y | Z | Map => "Type a place (it starts as the Avatar's), then Enter to go.",
+        ToPlace => "Teleport to that place.",
+        EggMap | Egg => "A teleporter by map and number; Enter goes to it.",
+        ToEgg => "Arrive as if through that teleporter.",
+        SetOn => "Pick someone, then whom they attack.",
+        SendTo => "Pick someone, then where (or to whom) they walk.",
+        Monster => "The monster the next row makes (step it).",
+        MakeMonster => "Make that monster beside the Avatar.",
+        EndFights => "Everyone fighting near the Avatar stops.",
+        Person => "Pick someone (the Avatar too) to see and change below.",
+        PStr | PDex | PInt | PHp | PMana => "Theirs. Type a number or step it.",
+        PDead => "Their dead flag only, as the original's Alt-F5: nothing plays.",
+        Weapons => "One of every weapon at the Avatar's feet.",
+        Bombs => "Bombs at the Avatar's feet.",
+        Armour => "One of every armour at the Avatar's feet.",
+        Thing => "Pick a thing to see what it is and change its quality.",
+        TShape => "Its shape and frame numbers.",
+        TQuality => "A key's lock, a stack's count... Type a number or step it.",
+        TKind => "Its family and weight, from the game's type flags.",
+        TFlags => "Its type flags.",
+        Hour => "Game hours since the start. Type one to go to it.",
+        FlagBit => "A story flag by its bit number (type it).",
+        FlagBits => "How many bits the flag has (most have 1).",
+        FlagValue => "The flag's value now. Type a number to set it.",
+        Footpads => "Outline what everything stands on.",
+        EggBounds => "Outline the map's triggers (eggs).",
+        Sfx => "A sound effect by number (type it).",
+        PlaySfx => "Play that sound effect.",
+        Song => "A song by number (type it).",
+        PlaySong => "Play that song.",
+    }
+}
+
 const FLAG_NAMES: [(u16, &str); 13] = {
     use u8data::typeflag::flag::*;
     [
@@ -228,6 +274,21 @@ impl App {
         })
     }
 
+    /// What a cheat panel row does.
+    pub(super) fn cheat_note(&self, r: Row) -> String {
+        match r {
+            Row::Cheat(c) => note(c).into(),
+            Row::Set(_) => String::new(),
+        }
+    }
+
+    /// NPC `n`'s name, as its script's (people of the story; none for the rest).
+    fn npc_name(&self, n: u32) -> Option<String> {
+        let name = self.game.scripts.as_ref()?.usecode.class_name(1024 + n)?;
+        let mut c = name.chars();
+        Some(c.next()?.to_uppercase().chain(c.flat_map(char::to_lowercase)).collect())
+    }
+
     fn cheat_row(&self, c: Cheat) -> Option<(String, String)> {
         use Cheat::*;
         let g = &self.game;
@@ -238,6 +299,7 @@ impl App {
         let them = st.person.and_then(|p| g.stats.get(p).map(|s| (p, s)));
         let thing = st.thing.and_then(|t| g.world.get(t).map(|it| (t, it)));
         let n = |v: u32| v.to_string();
+        let named = |v: u32| self.npc_name(v).map_or(n(v), |name| format!("{v} {name}"));
         Some(match c {
             Hackmover => ("Hackmover (move, use anything)".into(), on(g.hackmover)),
             Hardiness => ("Avatar's toughness".into(), toughness(g.hardiness()).into()),
@@ -247,7 +309,7 @@ impl App {
             Restore => ("Restore hit points and mana".into(), go()),
             Die => ("Kill the Avatar".into(), go()),
             DevMenu => ("The developers' menu".into(), go()),
-            Npc => ("NPC number".into(), n(st.npc)),
+            Npc => ("NPC number".into(), named(st.npc)),
             ToNpc => ("Go to that NPC".into(), go()),
             X => ("X".into(), n(st.place[0])),
             Y => ("Y".into(), n(st.place[1])),
@@ -262,12 +324,13 @@ impl App {
             Monster => ("Monster".into(), MONSTERS[st.monster].1.into()),
             MakeMonster => ("Make one by the Avatar".into(), go()),
             EndFights => ("End every fight nearby".into(), go()),
-            Person => ("Someone's stats".into(), them.map_or("Pick".into(), |(p, _)| format!("NPC {p}"))),
+            Person => ("Someone's stats".into(), them.map_or("Pick".into(), |(p, _)| named(p as u32))),
             PStr => ("  Strength".into(), n(them?.1.str as u32)),
             PDex => ("  Dexterity".into(), n(them?.1.dex as u32)),
             PInt => ("  Intelligence".into(), n(them?.1.int as u32)),
             PHp => ("  Hit points".into(), n(them?.1.hp.max(0) as u32)),
             PMana => ("  Mana".into(), n(them?.1.mana.max(0) as u32)),
+            PDead => ("  Dead".into(), if them?.1.dead { "Yes" } else { "No" }.into()),
             Weapons => ("Drop one of every weapon".into(), go()),
             Bombs => ("Drop bombs".into(), go()),
             Armour => ("Drop every armour".into(), go()),
@@ -304,7 +367,7 @@ impl App {
 
     /// A number of the panel's, and setting it (those that are the game's take effect at once).
     fn cheat_number(&self, c: Cheat) -> Option<u32> {
-        self.cheat_row(c)?.1.parse().ok()
+        self.cheat_row(c)?.1.split(' ').next()?.parse().ok()
     }
 
     fn set_cheat_number(&mut self, c: Cheat, v: u32) {
@@ -398,6 +461,14 @@ impl App {
             }
             Footpads => {
                 self.cheat.footpads = !self.cheat.footpads;
+                return;
+            }
+            // (ANIM.C altF5Key: the flag only; alive again, he's free to move.)
+            PDead => {
+                if let Some(s) = self.cheat.person.and_then(|p| self.game.stats.get_mut(p)) {
+                    s.dead = !s.dead;
+                    s.anim_lock &= s.dead;
+                }
                 return;
             }
             EggBounds => {
@@ -645,6 +716,34 @@ mod tests {
             let out = a.panel.as_mut().and_then(|p| p.key(k, false));
             a.panel_out(out);
         }
+    }
+
+    /// Named people show their name by their number (as their script's, not shouting); every row
+    /// says what it does; the dead flag flips (the Avatar's too) and clears his lock alive again.
+    #[test]
+    #[ignore]
+    fn the_cheat_panel_names_explains_and_flips_the_dead() {
+        let Some(mut a) = app() else { return };
+        a.open_cheats();
+        keys(&mut a, &[K::Tab]); // Teleport
+        keys(&mut a, &[K::Digit5]);
+        let p = a.panel.as_ref().unwrap();
+        assert_eq!(p.rows[0].2, "5 Darion");
+        assert_eq!(p.notes.len(), p.rows.len());
+        assert!(p.notes.iter().all(|n| !n.is_empty()));
+        keys(&mut a, &[K::Digit0]);
+        assert_eq!(a.cheat.npc, 50, "the name doesn't get in the way of typing");
+        a.close_settings();
+        (a.cheat.person, a.cheat.tab) = (Some(AVATAR), 2);
+        a.open_cheats();
+        let row = a.panel.as_ref().unwrap().rows.iter().position(|r| r.0 == Row::Cheat(Cheat::PDead)).unwrap();
+        a.panel.as_mut().unwrap().row = row;
+        a.game.stats.get_mut(AVATAR).unwrap().anim_lock = true;
+        keys(&mut a, &[K::Enter]);
+        assert!(a.game.stats.get(AVATAR).unwrap().dead);
+        keys(&mut a, &[K::Enter]);
+        let s = a.game.stats.get(AVATAR).unwrap();
+        assert!(!s.dead && !s.anim_lock, "alive, and free to move");
     }
 
     /// The panel opens only with cheats on; numbers are typed into rows (and stop at their

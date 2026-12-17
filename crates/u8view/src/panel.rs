@@ -199,6 +199,8 @@ const ROW: i32 = 15;
 const KEY_ROW: i32 = 12;
 const TOP: i32 = 44;
 const FOOT: i32 = 16;
+/// The note line over the foot.
+const NOTE: i32 = 11;
 
 const GOLD: [u8; 3] = [236, 196, 120];
 const LIGHT: [u8; 3] = [226, 220, 208];
@@ -216,6 +218,8 @@ pub struct Panel {
     pub rows: Vec<(Row, String, String, Option<f32>)>,
     /// Rows shown but out of use now (greyed; they don't change): a slider whose switch is off.
     pub off: Vec<Row>,
+    /// What each row does, a line under the rows for the highlighted one (the cheats').
+    pub notes: Vec<String>,
     /// A slider being dragged: its row, bar's left edge and width.
     held: Option<(usize, i32, i32)>,
     /// Opened from the book's Options: putting it away goes back there.
@@ -237,6 +241,7 @@ impl Panel {
             scroll: 0,
             rows: vec![],
             off: vec![],
+            notes: vec![],
             held: None,
             from_menu,
             hits: vec![],
@@ -380,9 +385,14 @@ impl Panel {
         [(vw as i32 - w) / 2, (vh as i32 - h) / 2, w, h]
     }
 
+    /// The foot's height: the hint, and over it the highlighted row's note if rows have them.
+    fn foot(&self) -> i32 {
+        FOOT + if self.notes.is_empty() || self.on_keys() { 0 } else { NOTE }
+    }
+
     /// Lines that fit between the tabs and the foot.
-    fn shown(r: [i32; 4], keys: bool) -> usize {
-        ((r[3] - TOP - FOOT) / if keys { KEY_ROW } else { ROW }).max(1) as usize
+    fn shown(&self, r: [i32; 4], keys: bool) -> usize {
+        ((r[3] - TOP - self.foot()) / if keys { KEY_ROW } else { ROW }).max(1) as usize
     }
 
     /// Draw it over everything at `ss` canvas pixels per game pixel.
@@ -412,7 +422,7 @@ impl Panel {
             hits.push((at, Hit::Tab(t)));
         }
         // The lines, scrolled to keep the highlighted one in sight.
-        let n = Self::shown(r, keys);
+        let n = self.shown(r, keys);
         if keys {
             self.row = self.row.min(KEYS.len().saturating_sub(n));
             self.scroll = self.row;
@@ -519,13 +529,16 @@ impl Panel {
             tri(canvas, (x1, r[1] + TOP - 5), true);
         }
         if more.1 {
-            tri(canvas, (x1, r[1] + r[3] - FOOT - 2), false);
+            tri(canvas, (x1, r[1] + r[3] - self.foot() - 2), false);
         }
         let hint = match (keys, self.kind) {
             (true, _) => "Up, Down: scroll   Tab, Q, E: other tabs   Esc: close",
             (false, Kind::Settings) => "Up, Down: choose   Left, Right: change   Tab, Q, E: tabs   Esc: close",
-            (false, Kind::Cheats) => "Up, Down: choose   Left, Right, digits: change   Enter: do   Esc: close",
+            (false, Kind::Cheats) => "Up, Down: choose   Left, Right: step   Type a number   Enter: do   Esc: close",
         };
+        if let Some(note) = self.notes.get(self.row).filter(|_| !keys) {
+            self.put(canvas, ss, note, SMALL, LIGHT, (r[0] + r[2] / 2, r[1] + r[3] - FOOT - NOTE + 3), Align::Centre);
+        }
         self.put(canvas, ss, hint, SMALL, DIM, (r[0] + r[2] / 2, r[1] + r[3] - FOOT + 3), Align::Centre);
         // (The rows first: a row's arrows are found before the row.)
         hits.reverse();
@@ -651,7 +664,7 @@ mod tests {
         // The keys: more than fit; scrolling shows the last.
         p.set_tab(4);
         p.draw(&mut Canvas::new(&mut px, vw, vh), 1, (vw, vh));
-        let n = Panel::shown(r, true);
+        let n = p.shown(r, true);
         assert!(KEYS.len() > n);
         for _ in 0..KEYS.len() {
             p.wheel(1);

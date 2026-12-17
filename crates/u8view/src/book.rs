@@ -219,7 +219,7 @@ impl App {
     /// The panel's rows for its tab, with their values now.
     pub(super) fn refresh_panel(&mut self) {
         let Some((kind, tab)) = self.panel.as_ref().map(|p| (p.kind, p.tab)) else { return };
-        let rows = match kind {
+        let rows: Vec<(panel::Row, String, String, Option<f32>)> = match kind {
             panel::Kind::Cheats => self.cheat_rows(tab).into_iter().map(|(r, l, v)| (r, l, v, None)).collect(),
             panel::Kind::Settings => panel::ON_TAB
                 .get(tab)
@@ -234,8 +234,12 @@ impl App {
                 .unwrap_or_default(),
         };
         let off = if self.view.lighting { vec![] } else { vec![panel::Row::Set(panel::Setting::LightStrength)] };
+        let notes = match kind {
+            panel::Kind::Cheats => rows.iter().map(|r| self.cheat_note(r.0)).collect(),
+            panel::Kind::Settings => vec![],
+        };
         if let Some(p) = &mut self.panel {
-            (p.rows, p.off) = (rows, off);
+            (p.rows, p.off, p.notes) = (rows, off, notes);
         }
     }
 
