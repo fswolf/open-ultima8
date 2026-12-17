@@ -639,7 +639,7 @@ impl Audio {
         let secs = pcm.len() as f32 / rate as f32;
         let step = rate as f64 / self.rate as f64;
         let mut mix = self.mixer();
-        mix.voices.retain(|v| v.kind != Kind::Speech);
+        mix.voices.retain(|v| (v.kind, v.item) != (Kind::Speech, item));
         let voice = Voice {
             kind: Kind::Speech,
             item,
@@ -663,7 +663,7 @@ impl Audio {
         let secs = pcm.len() as f32 / rate as f32;
         let step = rate as f64 / self.rate as f64;
         let mut mix = self.mixer();
-        mix.voices.retain(|v| v.kind != Kind::Speech);
+        mix.voices.retain(|v| (v.kind, v.item) != (Kind::Speech, item));
         let pcm = Arc::new(pcm);
         mix.voices.push(Voice {
             kind: Kind::Speech,
@@ -701,13 +701,17 @@ impl Audio {
         });
     }
 
-    /// Speech moved on by a click: on to the next page's words in the line (seconds in), or
-    /// the line over.
-    pub fn skip_speech(&mut self, s: crate::ui::Skip) {
-        let crate::ui::Skip::Page(at) = s else { return self.stop_speech() };
+    /// `item`'s speech moved on by a click: on to the next page's words in the line (seconds
+    /// in), or the line over. (Others speaking at the same time go on as they were.)
+    pub fn skip_speech(&mut self, item: ObjId, s: crate::ui::Skip) {
         let rate = self.rate as f64;
-        for v in self.mixer().voices.iter_mut().filter(|v| v.kind == Kind::Speech) {
-            v.pos = v.pos.max(at as f64 * rate * v.step);
+        let mut mix = self.mixer();
+        let mine = |v: &Voice| (v.kind, v.item) == (Kind::Speech, item);
+        match s {
+            crate::ui::Skip::Line => mix.voices.retain(|v| !mine(v)),
+            crate::ui::Skip::Page(at) => {
+                mix.voices.iter_mut().filter(|v| mine(v)).for_each(|v| v.pos = v.pos.max(at as f64 * rate * v.step))
+            }
         }
     }
 

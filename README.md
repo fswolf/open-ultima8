@@ -178,15 +178,17 @@ those people would never speak again.
 
 Spoken lines for characters who only ever had text, in English, made with ElevenLabs:
 **Devon, Queen Mordea, Salkind, Darion, Bentic, Mythran, Beren, Jenna, Tarna, Rhian, Shaana,
-Toran, Vividos, Orlok, Xavier and Aramina**, every line they have. More are on the way.
+Toran, Vividos, Orlok, Korick, Kilandra, Xavier, Aramina, Stellos, Cyrrus, Torwin, Corinth,
+Gwillim, Malchir, Vardion, Bane, Gorgrond and Arcadion**, every line they have.
 
 - **Installing:** download `open-ultima8-voice-pack.zip` from the
   [latest release](../../releases/latest) (or itch.io) and unzip it next to the program (on
   macOS next to the app), so its `voice` folder sits beside it. The pack has its own version
   (shown on itch.io), going up as characters are added.
 - **In the game:** a voiced line plays its clip and the text stays up until it ends; other sounds
-  dip while someone speaks, and clicking the text moves the voice on with it. Lines that say your
-  name are spoken without it. Settings → Sound → **Voices** turns them off.
+  dip while someone speaks, two people can speak at once, and clicking the text moves each voice
+  on with its own words. Lines that say your name are spoken without it. Settings → Sound →
+  **Voices** turns them off.
 - **Making one:** each character is one `.voice` file, an ordinary zip: `speaker.txt` (the NPC's
   number and a name, `7 mordea`, or `s` and a shape for someone with no number, `s97 toran`) and an
   MP3 per line, named by a hash of the line. `u8tool voicepack <folder> <out>` builds them from a

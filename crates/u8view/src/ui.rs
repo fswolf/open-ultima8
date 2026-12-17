@@ -472,20 +472,20 @@ impl ScriptUi {
         closed
     }
 
-    /// Clicking skips speech. Returns true if there was any.
-    pub fn skip_barks(&mut self, vm: &mut Vm) -> Option<Skip> {
-        let mut used = None;
+    /// Clicking skips speech: what it did to each speaker's (none if there was none).
+    pub fn skip_barks(&mut self, vm: &mut Vm) -> Vec<(u16, Skip)> {
+        let mut used = vec![];
         self.panels.retain_mut(|p| match p {
             // Onto the next page, if there is one (ScummVM's BarkGump::onMouseDown).
-            Panel::Bark { img, left, more, off, .. } if !more.is_empty() => {
+            Panel::Bark { item, img, left, more, off, .. } if !more.is_empty() => {
                 let (next, t, at) = more.pop_front().unwrap();
                 (*img, *left, *off) = (next, t, None);
-                used = Some(Skip::Page(at));
+                used.push((*item, Skip::Page(at)));
                 true
             }
-            Panel::Bark { pid, .. } => {
+            Panel::Bark { pid, item, .. } => {
                 vm.finish(*pid, 0);
-                used = used.or(Some(Skip::Line));
+                used.push((*item, Skip::Line));
                 false
             }
             _ => true,

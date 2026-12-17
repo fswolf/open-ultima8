@@ -84,7 +84,7 @@ fn speech_pages_and_stays_as_long_as_the_originals() {
         Panel::Bark { more, .. } => more.len(),
         _ => panic!(),
     };
-    assert!(matches!(ui.skip_barks(&mut vm), Some(Skip::Page(_))) && !ui.is_empty(), "a click turns the page");
+    assert!(matches!(ui.skip_barks(&mut vm)[..], [(2, Skip::Page(_))]) && !ui.is_empty(), "a click turns the page");
     assert!(matches!(&ui.panels[0], Panel::Bark { more, .. } if more.len() == first - 1));
     // Esc leaves speech be (it's the menu, WORLD.C); "close all displays" puts it away.
     assert!(!ui.close(&mut vm, false) && !ui.is_empty(), "Esc: speech stays");
@@ -98,7 +98,7 @@ fn speech_pages_and_stays_as_long_as_the_originals() {
     let at: Vec<f32> = spoken.iter().map(|p| p.2).collect();
     assert!(at[0] == 0.0 && at.windows(2).all(|w| w[0] < w[1]) && *at.last().unwrap() < 10.0, "{at:?}");
     ui.push(UiEvent::Bark { pid: 1, item: 2, text: long.clone() }, &pal, Some(10.0), None);
-    assert_eq!(ui.skip_barks(&mut vm), Some(Skip::Page(at[1])), "onto page 2, where its words are said");
+    assert_eq!(ui.skip_barks(&mut vm), [(2, Skip::Page(at[1]))], "onto page 2, where its words are said");
 }
 
 /// The original's replies: "@ answer" left to right 4 apart, a new row past 160 wide, rows

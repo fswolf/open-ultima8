@@ -86,20 +86,21 @@ impl App {
         };
         let Some(id) = picked else {
             let skipped = ui.skip_barks(&mut scripts.vm);
-            self.dirty |= skipped.is_some();
+            self.dirty |= !skipped.is_empty();
             #[cfg(feature = "audio")]
-            if let (Some(s), Some(a)) = (skipped, &mut self.audio) {
-                a.skip_speech(s);
+            if let Some(a) = &mut self.audio {
+                skipped.into_iter().for_each(|(item, s)| a.skip_speech(item, s));
             }
             return;
         };
         let now = Instant::now();
         let double = self.last_click.is_some_and(|(i, t)| i == id && now - t < DOUBLE_CLICK);
         // A single click during speech just skips it (but still counts towards a double click).
-        if let Some(_skip) = ui.skip_barks(&mut scripts.vm).filter(|_| !double) {
+        let _skipped = ui.skip_barks(&mut scripts.vm);
+        if !_skipped.is_empty() && !double {
             #[cfg(feature = "audio")]
             if let Some(a) = &mut self.audio {
-                a.skip_speech(_skip);
+                _skipped.into_iter().for_each(|(item, s)| a.skip_speech(item, s));
             }
             self.last_click = Some((id, now));
             self.dirty = true;
