@@ -48,9 +48,6 @@ impl Mode {
     pub(crate) const ALL: [Mode; 7] =
         [Mode::Nearest, Mode::Smooth, Mode::XbrzSprites, Mode::MmpxSprites, Mode::Xbr, Mode::ScaleFx, Mode::Crt];
 
-    pub(crate) fn next(self) -> Self {
-        self.step(1)
-    }
     /// `d` looks on (or back), round the list.
     pub(crate) fn step(self, d: i32) -> Self {
         let i = Self::ALL.iter().position(|&m| m == self).unwrap_or(0) as i32;
@@ -250,6 +247,9 @@ pub(crate) struct View {
     pub(crate) follow: bool,
     pub(crate) gamma: f32,
     pub(crate) colour_fix: bool,
+    /// Enhanced lighting (ours), and its strength 0–1.
+    pub(crate) lighting: bool,
+    pub(crate) light: f32,
     pub(crate) stats: bool,
 }
 
@@ -495,7 +495,7 @@ mod tests {
     #[test]
     fn f2_goes_through_every_look() {
         for (i, m) in Mode::ALL.iter().enumerate() {
-            assert!(Mode::ALL[(i + 1) % Mode::ALL.len()] == m.next(), "{}", m.name());
+            assert!(Mode::ALL[(i + 1) % Mode::ALL.len()] == m.step(1), "{}", m.name());
             assert_eq!(Mode::ALL.iter().filter(|o| o.name() == m.name()).count(), 1, "names tell them apart");
         }
     }

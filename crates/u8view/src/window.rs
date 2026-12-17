@@ -104,15 +104,13 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if let Some(p) = &mut self.panel {
-                    // The settings have the keyboard (and full screen and quit still work).
+                    // The settings have the keyboard (and quit still works).
                     // (Held keys repeat only to move about: a held F1 or Esc doesn't close it.)
                     use winit::keyboard::KeyCode as K;
                     let moves = matches!(k, K::ArrowUp | K::ArrowDown | K::ArrowLeft | K::ArrowRight);
                     let out = if event.repeat && !moves { None } else { p.key(k, self.mods.shift) };
-                    if out.is_none() && !event.repeat {
-                        if let Some(c @ (Command::Quit | Command::Fullscreen)) = input::bind(k, self.mods) {
-                            self.command(c);
-                        }
+                    if out.is_none() && !event.repeat && input::bind(k, self.mods) == Some(Command::Quit) {
+                        self.command(Command::Quit);
                     }
                     self.panel_out(out);
                     return;
@@ -124,10 +122,8 @@ impl ApplicationHandler for App {
                     self.dirty = true;
                     match action {
                         Some(a) => self.menu_action(a, el),
-                        None if !typing && !event.repeat => {
-                            if let Some(c @ (Command::Quit | Command::Fullscreen)) = input::bind(k, self.mods) {
-                                self.command(c);
-                            }
+                        None if !typing && !event.repeat && input::bind(k, self.mods) == Some(Command::Quit) => {
+                            self.command(Command::Quit);
                         }
                         None => {}
                     }

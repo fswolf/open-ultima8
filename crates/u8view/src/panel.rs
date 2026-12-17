@@ -15,6 +15,9 @@ pub enum Setting {
     Fullscreen,
     Brightness,
     ColourFix,
+    /// Enhanced lighting (ours): night darker, fires and lamps glowing; and how strong.
+    Lighting,
+    LightStrength,
     /// The view easing up and down (ours).
     SmoothCamera,
     FrameTime,
@@ -66,7 +69,7 @@ pub const TABS: [&str; 5] = ["Graphics", "Sound", "Controls", "Game", "Keys"];
 pub const ON_TAB: [&[Setting]; 4] = {
     use Setting::*;
     [
-        &[Upscaler, Scale, Zoom, Fullscreen, Brightness, ColourFix, SmoothCamera, FrameTime],
+        &[Upscaler, Scale, Zoom, Fullscreen, Brightness, ColourFix, Lighting, LightStrength, SmoothCamera, FrameTime],
         &[Music, Soundtrack, Volume, Song, Effects, EffectsVolume, Footsteps, Voices, VoiceVolume, Ambience],
         &[Buttons, Pad, PadSpeed, Deadzone, SwapSticks, TouchButtons],
         &[
@@ -90,22 +93,15 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Backspace", "put away pages and speech"),
     ("Space, Left, Right", "turn a book's pages"),
     ("F1", "these settings"),
-    ("F2", "the next look"),
-    ("F3 / F4", "see inside / roofs"),
-    ("F6, Home", "free camera / back to the Avatar"),
+    ("Home", "camera back to the Avatar"),
     ("F7 / F8", "quick save / quick load"),
-    ("F9", "stop all scripts (if a scene sticks)"),
-    ("F10, [ ]", "colour fix, brightness"),
-    ("F11", "full screen"),
-    ("F12", "frame time"),
+    ("[ ]", "brightness"),
     ("+ / -", "zoom"),
     ("P / Shift-P", "music / sound effects on or off"),
     ("N / Shift-N", "next / previous song"),
     ("Alt-H", "swap the mouse buttons"),
     ("Alt-X, Ctrl-Q", "quit"),
     ("`", "the cheat panel (Cheats on)"),
-    ("Shift-F1 to F5", "cheats: monster, weapons, bombs, toughness, armour"),
-    ("Alt-F4, F5, Ctrl-F4", "cheats: restore, die, end fights"),
     ("", "Mouse"),
     ("Hold right", "walk to the pointer (far: run)"),
     ("Tap right", "one careful step"),
@@ -207,6 +203,8 @@ const FOOT: i32 = 16;
 const GOLD: [u8; 3] = [236, 196, 120];
 const LIGHT: [u8; 3] = [226, 220, 208];
 const DIM: [u8; 3] = [150, 144, 136];
+/// A row out of use.
+const GREY: [u8; 3] = [92, 88, 96];
 
 pub struct Panel {
     pub kind: Kind,
@@ -216,6 +214,8 @@ pub struct Panel {
     scroll: usize,
     /// The current tab's rows: (row, label, value, a slider's level 0–1), from the viewer.
     pub rows: Vec<(Row, String, String, Option<f32>)>,
+    /// Rows shown but out of use now (greyed; they don't change): a slider whose switch is off.
+    pub off: Vec<Row>,
     /// A slider being dragged: its row, bar's left edge and width.
     held: Option<(usize, i32, i32)>,
     /// Opened from the book's Options: putting it away goes back there.
@@ -236,6 +236,7 @@ impl Panel {
             row: 0,
             scroll: 0,
             rows: vec![],
+            off: vec![],
             held: None,
             from_menu,
             hits: vec![],
@@ -272,7 +273,7 @@ impl Panel {
     }
 
     fn change(&self, d: i32, wrap: bool) -> Option<Out> {
-        let s = self.rows.get(self.row).filter(|_| !self.on_keys())?;
+        let s = self.rows.get(self.row).filter(|r| !self.on_keys() && !self.off.contains(&r.0))?;
         Some(Out::Change(s.0, d, wrap))
     }
 
@@ -345,6 +346,7 @@ impl Panel {
                 self.row = i;
                 return self.change(if part == 0 { 1 } else { part }, part == 0);
             }
+            Some(Hit::Slider(i, ..)) if self.rows.get(i).is_some_and(|r| self.off.contains(&r.0)) => self.row = i,
             Some(Hit::Slider(i, x0, w)) => {
                 (self.row, self.held) = (i, Some((i, x0, w)));
                 return self.drag(x, y);
@@ -441,19 +443,40 @@ impl Panel {
             );
         } else {
             let rows = self.rows.clone();
-            for (i, (_, label, value, level)) in rows.iter().enumerate().skip(self.scroll).take(n) {
+            for (i, (what, label, value, level)) in rows.iter().enumerate().skip(self.scroll).take(n) {
                 let y = r[1] + TOP + (i - self.scroll) as i32 * ROW;
                 let row = [x0 - 4, y - 1, x1 - x0 + 8, ROW - 1];
-                let on = i == self.row;
-                if on {
-                    fill(canvas, px(row), [62, 46, 30, 255]);
+                let out = self.off.contains(what);
+                let on = i == self.row && !out;
+                if i == self.row {
+                    fill(canvas, px(row), if out { [40, 36, 46, 255] } else { [62, 46, 30, 255] });
                 }
-                self.put(canvas, ss, label, TEXT, if on { LIGHT } else { DIM }, (x0, y), Align::Left);
+                self.put(
+                    canvas,
+                    ss,
+                    label,
+                    TEXT,
+                    if on {
+                        LIGHT
+                    } else if out {
+                        GREY
+                    } else {
+                        DIM
+                    },
+                    (x0, y),
+                    Align::Left,
+                );
                 // "‹ value ›": the arrows step it, the rest of the row goes on round. A level: a
                 // bar to click or drag, its value beside it (the arrows step it by 1%).
                 let value_w = 96;
                 let vx = x1 - value_w;
-                let ink = if on { GOLD } else { LIGHT };
+                let ink = if on {
+                    GOLD
+                } else if out {
+                    GREY
+                } else {
+                    LIGHT
+                };
                 hits.push((row, Hit::Row(i, 0)));
                 if let Some(level) = level {
                     let (bx, bw) = (vx - 40, value_w + 4);
@@ -463,7 +486,11 @@ impl Panel {
                     fill(
                         canvas,
                         px([bx, mid - 1, filled, 3]),
-                        if on { [196, 150, 82, 255] } else { [150, 128, 96, 255] },
+                        match (on, out) {
+                            (_, true) => [96, 92, 100, 255],
+                            (true, _) => [196, 150, 82, 255],
+                            _ => [150, 128, 96, 255],
+                        },
                     );
                     fill(canvas, px([bx + filled - 2, mid - 4, 4, 9]), [ink[0], ink[1], ink[2], 255]);
                     self.put(canvas, ss, value, TEXT, ink, (x1 - 2, y), Align::Right);
@@ -558,7 +585,19 @@ mod tests {
         for (i, s) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(s), "{s:?} twice");
         }
-        assert_eq!(all.len(), 37);
+        assert_eq!(all.len(), 39);
+    }
+
+    /// A row out of use (the lighting's strength with the lighting off) neither steps nor slides.
+    #[test]
+    fn a_row_out_of_use_stays_put() {
+        let mut p = Panel::new(false);
+        let row = Row::Set(Setting::LightStrength);
+        p.rows = vec![(row, "Lighting strength".into(), "60%".into(), Some(0.6))];
+        assert_eq!(p.key(KeyCode::ArrowRight, false), Some(Out::Change(row, 1, false)), "in use: it steps");
+        p.off = vec![row];
+        assert_eq!(p.key(KeyCode::ArrowRight, false), None, "out of use: it doesn't");
+        assert_eq!(p.key(KeyCode::Enter, false), None);
     }
 
     /// The keys: up and down choose, left and right change (stopping at the ends), Enter goes on

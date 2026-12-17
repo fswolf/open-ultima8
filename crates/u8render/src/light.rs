@@ -1,0 +1,63 @@
+//! Enhanced lighting (ours, not the original's: Settings → Graphics): what gives off light. The
+//! painter notes each one it draws; the presenter darkens the world by the hour and lights it
+//! round them.
+
+/// A light where it was drawn: its middle and reach in canvas pixels, its colour, whether it's
+/// a flame (flickers), and what gives it (each flame flickers in its own time).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Light {
+    pub x: f32,
+    pub y: f32,
+    pub r: f32,
+    pub rgb: [f32; 3],
+    pub flame: bool,
+    pub id: u32,
+}
+
+const FIRE: [f32; 3] = [1.0, 0.58, 0.26];
+const CANDLE: [f32; 3] = [1.0, 0.74, 0.44];
+const LAMP: [f32; 3] = [1.0, 0.88, 0.58];
+const LAVA: [f32; 3] = [1.0, 0.38, 0.12];
+const BLUE: [f32; 3] = [0.45, 0.55, 1.0];
+
+/// The furthest any light reaches (game pixels).
+pub const REACH: i32 = 130;
+
+/// A shape's light in this frame (lit frames only, by looking at them): its reach in game
+/// pixels, colour, whether it flickers, and where in its sprite it sits, down from the top
+/// (0 top, 1 bottom).
+pub fn of(shape: u32, frame: u32) -> Option<(f32, [f32; 3], bool, f32)> {
+    Some(match (shape, frame) {
+        (267, _) => (90.0, FIRE, true, 0.6),        // campfire
+        (276 | 277, _) => (110.0, FIRE, true, 0.7), // fireplaces
+        (318, _) => (110.0, FIRE, true, 0.5),       // fire pit
+        (400, 0..=9) => (80.0, FIRE, true, 0.7),    // fire field
+        (400, 10..) => (80.0, BLUE, true, 0.7),
+        (111, 1..) => (120.0, LAVA, false, 0.5), // lava
+        (755, 0..=6) => (70.0, LAVA, false, 0.5),
+        (603, 2..=4) => (40.0, LAVA, false, 0.5),           // lava bubbles
+        (452, _) => (55.0, CANDLE, true, 0.15),             // candelabra
+        (454, 0..=7 | 9..=11) => (40.0, CANDLE, true, 0.1), // candles (8 and 12 aren't lit)
+        (454, 13..=15) => (40.0, BLUE, true, 0.1),
+        (453, 0..=3 | 9..=11) => (50.0, CANDLE, true, 0.05), // tall candle (4 and 8 aren't lit)
+        (453, 5..=7) => (50.0, BLUE, true, 0.05),
+        (314 | 317, _) => (80.0, LAMP, false, 0.3), // wall lamps
+        (67, 0 | 5) => (130.0, LAMP, false, 0.6),   // street lamp (its head and the ground)
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    /// Fires, lamps and lit candles give light; unlit candles and plain things don't.
+    #[test]
+    fn what_gives_light() {
+        assert!(super::of(276, 3).is_some(), "a fireplace");
+        assert!(super::of(314, 0).is_some(), "a wall lamp");
+        assert!(super::of(454, 1).is_some() && super::of(454, 8).is_none(), "a candle, lit and not");
+        assert!(super::of(453, 4).is_none() && super::of(453, 5).is_some(), "a tall candle");
+        assert!(super::of(145, 0).is_none(), "a wall");
+        let reach = (0..1000).flat_map(|s| (0..32).filter_map(move |f| super::of(s, f))).map(|l| l.0 as i32).max();
+        assert_eq!(reach, Some(super::REACH), "REACH is the furthest");
+    }
+}

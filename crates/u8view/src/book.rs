@@ -21,6 +21,7 @@ impl App {
         v.smooth = s.smooth_camera;
         v.gamma = s.gamma;
         v.colour_fix |= s.colour_fix;
+        (v.lighting, v.light) = (s.lighting, s.light);
         self.swapped = s.left_handed;
         (self.cheats, self.restored, self.classic_climbing) = (s.cheats, s.restored, s.classic_climbing);
         self.classic_containers = s.classic_containers;
@@ -76,6 +77,8 @@ impl App {
             pad_deadzone: self.pad.deadzone,
             swap_sticks: self.pad.swap,
             gamma: v.gamma,
+            lighting: v.lighting,
+            light: v.light,
             // U8_COLOUR_FIX only applies to this run.
             colour_fix: if std::env::var_os("U8_COLOUR_FIX").is_some() {
                 self.settings.colour_fix
@@ -230,13 +233,17 @@ impl App {
                 })
                 .unwrap_or_default(),
         };
+        let off = if self.view.lighting { vec![] } else { vec![panel::Row::Set(panel::Setting::LightStrength)] };
         if let Some(p) = &mut self.panel {
-            p.rows = rows;
+            (p.rows, p.off) = (rows, off);
         }
     }
 
     /// A setting shown as a slider: its level, 0 to 1.
     fn level(&self, s: panel::Setting) -> Option<f32> {
+        if s == panel::Setting::LightStrength {
+            return Some(self.view.light);
+        }
         #[cfg(feature = "audio")]
         {
             use panel::Setting::*;
@@ -258,6 +265,9 @@ impl App {
 
     /// A slider set to `v` (0 to 1), clicked or dragged.
     pub(super) fn set_level(&mut self, s: panel::Setting, v: f32) {
+        if s == panel::Setting::LightStrength {
+            self.view.light = (v * 100.0).round() / 100.0;
+        }
         #[cfg(feature = "audio")]
         if let Some(a) = &mut self.audio {
             use panel::Setting::*;
@@ -297,6 +307,8 @@ impl App {
             Fullscreen => ("Full screen", on(self.fullscreen)),
             Brightness => ("Brightness", format!("{:.1}", v.gamma)),
             ColourFix => ("Colour correction", on(v.colour_fix)),
+            Lighting => ("Enhanced lighting", on(v.lighting)),
+            LightStrength => ("Lighting strength", format!("{}%", (v.light * 100.0).round())),
             SmoothCamera => ("Smooth camera", on(v.smooth)),
             FrameTime => ("Show frame time in title bar", on(v.stats)),
             #[cfg(feature = "audio")]
@@ -396,6 +408,7 @@ impl App {
             Fullscreen => self.command(Command::Fullscreen),
             Brightness => v.gamma = (by(v.gamma, 0.1, 0.3, 3.0) * 10.0).round() / 10.0,
             ColourFix => flip(&mut v.colour_fix),
+            Lighting => flip(&mut v.lighting),
             SmoothCamera => flip(&mut v.smooth),
             FrameTime => flip(&mut v.stats),
             Music => self.command(Command::MusicToggle),
@@ -417,7 +430,7 @@ impl App {
                 }
             }
             // (The levels by 1%: held arrows sweep them.)
-            Volume | EffectsVolume | VoiceVolume | Ambience => {
+            Volume | EffectsVolume | VoiceVolume | Ambience | LightStrength => {
                 let now = self.level(s).unwrap_or(0.0);
                 self.set_level(s, by(now, 0.01, 0.0, 1.0));
             }

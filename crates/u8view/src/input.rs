@@ -1,6 +1,7 @@
 //! Key bindings: physical keys → commands, and held keys → a movement direction.
 //! Game keys follow the original (C combat, I backpack, Z stats, Backspace close, Alt-X quit,
-//! Alt-H swap mouse buttons, F7/F8 quick save/load…); the viewer's own switches live on the F-keys.
+//! Alt-H swap mouse buttons, F7/F8 quick save/load…); F1 opens the settings, where the viewer's
+//! own switches live (and the cheats are on their panel, `).
 use std::collections::HashSet;
 use winit::keyboard::KeyCode;
 
@@ -26,10 +27,7 @@ pub enum Command {
     QuickSave,
     QuickLoad,
     Fullscreen,
-    CycleUpscaler,
-    ToggleRoofs,
     ToggleEditor,
-    ToggleCutaway,
     ToggleFollow,
     /// F1: the settings panel.
     Settings,
@@ -38,10 +36,7 @@ pub enum Command {
     PrevMap,
     NextMap,
     Recentre,
-    StopScripts,
     Jump,
-    ToggleColourFix,
-    ToggleStats,
     GammaDown,
     GammaUp,
     /// Pick conversation option n (0-based).
@@ -54,8 +49,6 @@ pub enum Command {
     VolumeUp,
     /// `: the cheat panel (with cheats on).
     Cheats,
-    /// The original's cheat F-keys with Shift, Alt or Ctrl (with cheats on).
-    Cheat(crate::cheats::CheatKey),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -72,7 +65,6 @@ impl From<winit::keyboard::ModifiersState> for Mods {
 }
 
 pub fn bind(k: KeyCode, m: Mods) -> Option<Command> {
-    use crate::cheats::CheatKey;
     use Command::*;
     Some(match k {
         KeyCode::KeyX if m.alt => Quit,
@@ -87,26 +79,10 @@ pub fn bind(k: KeyCode, m: Mods) -> Option<Command> {
         KeyCode::KeyC => Combat,
         KeyCode::Space => Jump,
         KeyCode::Backquote => Cheats,
-        KeyCode::F1 if m.shift => Cheat(CheatKey::Monster),
-        KeyCode::F2 if m.shift => Cheat(CheatKey::Weapons),
-        KeyCode::F3 if m.shift => Cheat(CheatKey::Bombs),
-        KeyCode::F4 if m.shift => Cheat(CheatKey::Hardiness),
-        KeyCode::F5 if m.shift => Cheat(CheatKey::Armour),
-        KeyCode::F4 if m.alt => Cheat(CheatKey::Restore),
-        KeyCode::F5 if m.alt => Cheat(CheatKey::Die),
-        KeyCode::F4 if m.ctrl => Cheat(CheatKey::EndFights),
-        KeyCode::F1 => Settings,
-        KeyCode::F2 => CycleUpscaler,
-        KeyCode::F3 => ToggleCutaway,
-        KeyCode::F4 => ToggleRoofs,
-        KeyCode::F5 => ToggleEditor,
-        KeyCode::F6 => ToggleFollow,
-        KeyCode::F7 => QuickSave,
-        KeyCode::F8 => QuickLoad,
-        KeyCode::F9 => StopScripts,
-        KeyCode::F10 => ToggleColourFix,
-        KeyCode::F11 => Fullscreen,
-        KeyCode::F12 => ToggleStats,
+        // (Only these F-keys: with a modifier, F4 and F5 are the window's own on Windows.)
+        KeyCode::F1 if !(m.shift || m.ctrl || m.alt) => Settings,
+        KeyCode::F7 if !(m.shift || m.ctrl || m.alt) => QuickSave,
+        KeyCode::F8 if !(m.shift || m.ctrl || m.alt) => QuickLoad,
         KeyCode::Equal | KeyCode::NumpadAdd => ZoomIn,
         KeyCode::Minus | KeyCode::NumpadSubtract => ZoomOut,
         KeyCode::PageUp => PrevMap,
@@ -181,4 +157,26 @@ pub fn facing_of(axes: (i32, i32)) -> Option<usize> {
         (-1, -1) => 6,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only F1 (settings), F7 and F8 (quick save, load) are bound, and none with a modifier
+    /// (Alt-F4 closes the window on Windows, Ctrl-F4 a tab).
+    #[test]
+    fn only_three_f_keys() {
+        use KeyCode as K;
+        let fs = [K::F1, K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9, K::F10, K::F11, K::F12];
+        let bound: Vec<_> = fs.iter().filter(|&&k| bind(k, Mods::default()).is_some()).collect();
+        assert_eq!(bound, [&K::F1, &K::F7, &K::F8]);
+        for m in [
+            Mods { shift: true, ..Mods::default() },
+            Mods { ctrl: true, ..Mods::default() },
+            Mods { alt: true, ..Mods::default() },
+        ] {
+            assert!(fs.iter().all(|&k| bind(k, m).is_none()));
+        }
+    }
 }

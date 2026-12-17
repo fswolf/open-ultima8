@@ -6,8 +6,7 @@
 //!   middle drag: pan (frees the camera) · wheel: zoom · Alt-H swaps the buttons
 //! Keys: arrows/WASD walk too (Shift run) or scroll the free camera · Space jump · 1–9 pick a reply
 //!   Esc game menu (or close pages and speech) · J diary · Backspace close pages and speech · Alt-X quit · +/- zoom · PgUp/PgDn other maps · Home recentre
-//!   F1 settings · F2 upscaler · F3 cutaway · F4 roofs · F5 editor view · F6 follow/free camera
-//!   F7 / F8 quick save / load · F9 stop all scripts · F10 colour fix · F11 fullscreen · F12 frame time · [ ] gamma
+//!   F1 settings (the viewer's switches) · F7 / F8 quick save / load · [ ] gamma
 //!   P music on/off (Shift+P effects) · N next song (Shift = previous) · 9/0 volume
 //! Controller (Xbox names; Steam Deck, ROG Ally): left stick walk (tilt: careful, walk, run) ·
 //!   D-pad walk, or move the choice in menus and replies · right stick pointer · A left button
@@ -270,10 +269,10 @@ struct App {
     wheel: f32,
     overlay_shown: bool,
     title: String,
-    /// When the title last changed (the F12 numbers change it at most twice a second).
+    /// When the title last changed (the frame time numbers change it at most twice a second).
     titled: Option<Instant>,
     frame_ms: f32,
-    /// The times between updates over the last second (F12 shows them).
+    /// The times between updates over the last second (the frame time shows them).
     gaps: frame::Gaps,
     #[cfg(feature = "audio")]
     audio: Option<audio::Audio>,
@@ -314,6 +313,8 @@ impl App {
                 follow: true,
                 gamma: 1.0,
                 colour_fix: std::env::var_os("U8_COLOUR_FIX").is_some(),
+                lighting: false,
+                light: 0.6,
                 stats: false,
             },
             held: Held::default(),

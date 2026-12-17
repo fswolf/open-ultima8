@@ -8,8 +8,11 @@ use winit::{event_loop::ActiveEventLoop, window::Window};
 
 mod scalefx;
 
+/// The most lights the world is lit by at once (enhanced lighting; the nearest are kept).
+pub const LIGHTS: usize = 32;
+
 /// The uniform block's size (see `U` in the shader).
-const UNIFORMS: usize = 96;
+const UNIFORMS: usize = 112 + LIGHTS * 32;
 
 const SHADER: &str = include_str!("shader.wgsl");
 
@@ -36,6 +39,14 @@ pub struct Place {
     pub k: f32,
     pub off: (f32, f32),
     pub filter: Filter,
+}
+
+/// Enhanced lighting over the world: how bright it is away from any light (1: as drawn), and
+/// its lights in the world frame's pixels (x, y, reach, then colour times strength).
+#[derive(Clone, Copy, Debug)]
+pub struct Lit<'a> {
+    pub ambient: f32,
+    pub lights: &'a [[f32; 6]],
 }
 
 /// The world, and the windows and menus over it.
@@ -305,7 +316,16 @@ impl Gpu {
     /// above 1 darkens; `linearize` undoes an unwanted sRGB encode by the display; `fade` is
     /// the game's colour matrix (rows of r, g, b weights and a constant); `inverted` how far the
     /// screen has turned upside down (0 upright, 0x8000 over: see `u8engine::fade::Inverter`).
-    pub fn present(&mut self, places: [Option<Place>; 2], gamma: f32, linearize: bool, fade: [f32; 12], inverted: u16) {
+    /// `lit`: the world's enhanced lighting.
+    pub fn present(
+        &mut self,
+        places: [Option<Place>; 2],
+        gamma: f32,
+        linearize: bool,
+        fade: [f32; 12],
+        inverted: u16,
+        lit: Lit,
+    ) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -335,7 +355,19 @@ impl Gpu {
                 [p.k, p.filter as u8 as f32, gamma, linearize as u8 as f32, p.off.0, p.off.1, t.w as f32, t.h as f32];
             let mut u = [0u8; UNIFORMS];
             let tail = [inverted as f32, self.config.height as f32, 0.0, 0.0];
-            for (k, v) in head.iter().chain(fade.iter()).chain(tail.iter()).enumerate() {
+            // (ScaleFX's picture is three times the world frame's size.)
+            let lights = if n == 0 { &lit.lights[..lit.lights.len().min(LIGHTS)] } else { &[] };
+            let light = [
+                if n == 0 { lit.ambient } else { 1.0 },
+                lights.len() as f32,
+                if fx && n == 0 { 3.0 } else { 1.0 },
+                0.0,
+            ];
+            let each =
+                lights.iter().flat_map(|l| [l[0], l[1], 1.0 / (l[2] * l[2]).max(1.0), 0.0, l[3], l[4], l[5], 0.0]);
+            for (k, v) in
+                head.iter().chain(fade.iter()).chain(tail.iter()).chain(light.iter()).copied().chain(each).enumerate()
+            {
                 u[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());
             }
             self.queue.write_buffer(&self.ubufs[n], 0, &u);

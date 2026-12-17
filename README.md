@@ -51,6 +51,8 @@ it look and handle as if it were made this decade.
 - **Voices and music (optional).** Voice packs give the game's people spoken lines, and the
   game can play Dustin Naegel's orchestral re-arrangement of its soundtrack. See
   [Voice packs](#voice-packs) and [Orchestral soundtrack](#orchestral-soundtrack).
+- **Enhanced lighting (optional).** Nights get darker and fires, candles, lava and lamps glow,
+  flames flickering; off by default, with its strength in Settings → Graphics.
 - **Quieter.** Fireplaces, wind, drips and other background sounds well below other effects,
   with their own level in the settings; footsteps can be turned off.
 - **Lost content, if you want it.** An option (off by default) puts back pieces the original has
@@ -224,7 +226,8 @@ monsters, jumping and climbing, music, sound and voices, the intro and ending fi
 |---|---|
 | Flex archives, palette, shapes, typeflags | ✅ |
 | Map loading (FIXED.DAT + GLOB.FLX), isometric depth sort | ✅ |
-| Upscaling (F2 or Settings → Graphics → Upscaler): off (crisp at any zoom) / smooth / xBRZ or MMPX per sprite (made on the CPU; MMPX keeps the art's own colours and lines) / xBR, ScaleFX and CRT scanlines on the GPU over the whole screen (ScaleFX: three times the size with only the picture's colours, then shown sharp at any zoom). In nearest, xBRZ and MMPX the world is drawn at the zoom, so walking glides by fractions of a game pixel when zoomed in | ✅ |
+| Upscaling (Settings → Graphics → Upscaler): off (crisp at any zoom) / smooth / xBRZ or MMPX per sprite (made on the CPU; MMPX keeps the art's own colours and lines) / xBR, ScaleFX and CRT scanlines on the GPU over the whole screen (ScaleFX: three times the size with only the picture's colours, then shown sharp at any zoom). In nearest, xBRZ and MMPX the world is drawn at the zoom, so walking glides by fractions of a game pixel when zoomed in | ✅ |
+| Enhanced lighting (Settings → Graphics, ours, off by default): darker nights by the game's clock, soft pools of light round fires, candles, lava and lamps, flames flickering; over every look | ✅ |
 | Zoom: mouse wheel or +/-, 1× to 8× in steps that pass every whole size (eases smoothly; about the pointer with a free camera; big screens don't zoom out past 1920×1200 of world); crisp pixels at in-between sizes (sharp bilinear on the GPU); windows, speech and menus keep their own size (Settings → Graphics → Menu and text size) | ✅ |
 | Translucent effect pixels (xform palette), editor-only markers hidden | ✅ |
 | wgpu viewer (scroll the world) | ✅ |
@@ -302,9 +305,6 @@ please [report it](../../issues).
 - **Things:** drop every weapon, bombs, every armour; see a thing's stats and change its quality.
 - **World:** the hour, any usecode flag by its bit number, footpads and egg bounds drawn on the map,
   play any sound effect or song.
-
-The original's F-keys work too: Shift-F1 to F5 (monster, weapons, bombs, toughness, armour), Alt-F4
-(restore), Alt-F5 (die), Ctrl-F4 (end fights).
 
 `u8tool U8 kit 9 from=1` writes a tester's save in slot 9 from save 1: the Avatar at its best,
 carrying every school's magic and the recall item (which takes you to Tenebrae, the Plateau, the

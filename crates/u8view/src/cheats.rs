@@ -1,8 +1,7 @@
 //! The cheat panel (with Cheats on in the settings, the ` key): the original's debugging window
-//! (WORLD.C CheatWindow, F9 in DOS) and its F-keys (ANIM.C), laid out as the settings panel.
+//! (WORLD.C CheatWindow, F9 in DOS) and its F-keys' cheats (ANIM.C), laid out as the settings panel.
 //! Numbers are typed into their rows; people and things are picked with the targeting pointer,
-//! as the original's TargetGump. Shift-F1 to F5, Alt-F4, Alt-F5 and Ctrl-F4 do what they did
-//! there (the plain F-keys are ours: settings, upscaler and the rest).
+//! as the original's TargetGump. (Not on its F-keys: Alt-F4 and Ctrl-F4 close windows on Windows.)
 use super::*;
 use crate::panel::{self, Kind, Row};
 use u8engine::cheats::{Hardiness as Hardy, MONSTERS};
@@ -569,41 +568,6 @@ impl App {
         self.cheat.pick = None;
         self.dirty = true;
     }
-
-    /// The original's F-keys with Shift, Alt or Ctrl (the plain ones are ours).
-    pub(super) fn cheat_key(&mut self, k: CheatKey) {
-        if !self.cheats {
-            return;
-        }
-        let msg = match k {
-            CheatKey::Monster => {
-                let (shape, name) = MONSTERS[self.cheat.monster];
-                match self.game.create_monster(shape) {
-                    Some(_) => format!("A {} appears.", name.to_lowercase()),
-                    None => "No room for one.".into(),
-                }
-            }
-            CheatKey::Weapons => format!("{} weapons dropped.", self.game.drop_weapons()),
-            CheatKey::Bombs => format!("{} dropped.", self.game.drop_bombs()),
-            CheatKey::Hardiness => {
-                let next = match self.game.hardiness() {
-                    Hardy::Immortal => Hardy::Invincible,
-                    Hardy::Invincible => Hardy::Normal,
-                    Hardy::Normal => Hardy::Immortal,
-                };
-                self.game.set_hardiness(next);
-                format!("Avatar: {}.", toughness(next).to_lowercase())
-            }
-            CheatKey::Armour => format!("{} pieces of armour dropped.", self.game.drop_armour()),
-            CheatKey::Restore => {
-                self.game.restore_avatar();
-                "Restored.".into()
-            }
-            CheatKey::Die => return self.do_cheat(Cheat::Die),
-            CheatKey::EndFights => format!("{} stopped fighting.", self.game.end_fights_near()),
-        };
-        self.notice(&msg);
-    }
 }
 
 /// Footpads and egg bounds over the world (WORLD.C's toggles: DL_ItemNode::showFootpads,
@@ -648,19 +612,6 @@ fn toughness(h: Hardy) -> &'static str {
         Hardy::Immortal => "Can't die",
         Hardy::Invincible => "Can't be hurt",
     }
-}
-
-/// The original's cheat F-keys we keep (ANIM.C): Shift-F1 to F5, Alt-F4, Alt-F5, Ctrl-F4.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CheatKey {
-    Monster,
-    Weapons,
-    Bombs,
-    Hardiness,
-    Armour,
-    Restore,
-    Die,
-    EndFights,
 }
 
 /// A line on the canvas, one pixel wide.

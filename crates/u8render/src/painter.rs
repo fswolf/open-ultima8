@@ -20,11 +20,13 @@ pub struct DrawOpts {
     pub editor: bool,
     /// Cutaway: hide everything whose base is above this z (to see inside buildings).
     pub max_z: Option<i32>,
+    /// Note the lights drawn (enhanced lighting: [`Painter::lights`]).
+    pub lights: bool,
 }
 
 impl Default for DrawOpts {
     fn default() -> Self {
-        Self { roofs: true, editor: false, max_z: None }
+        Self { roofs: true, editor: false, max_z: None, lights: false }
     }
 }
 
@@ -433,6 +435,22 @@ impl Hidden {
     }
 }
 
+/// Where item `i` is drawn on a canvas at `s` pixels per game pixel looking from `cam`: people to
+/// the canvas's pixel (they walk by less than a game pixel), the scenery to whole game pixels,
+/// as the original lays it out.
+fn drawn_at(world: &World, i: usize, s: i32, cam: (i32, i32)) -> (i32, i32) {
+    let e = world.entry(i);
+    let it = &e.it;
+    let (px, py) = if e.traits.actor {
+        let (lx, ly, lz) = world.lag(world.id(i));
+        project_fine(it.x + lx, it.y + ly, it.z + lz, s)
+    } else {
+        let (x, y) = project(it.x, it.y, it.z);
+        (x * s, y * s)
+    };
+    (px - cam.0 * s, py - cam.1 * s)
+}
+
 /// [`project`] in 1/`s` game pixels (the same at `s` 1; finer, the rounding goes).
 pub fn project_fine(x: i32, y: i32, z: i32, s: i32) -> (i32, i32) {
     (x * s / 4 - y * s / 4, x * s / 8 + y * s / 8 - z * s)
@@ -444,6 +462,8 @@ pub struct Painter {
     grid: HashMap<(i32, i32), Vec<usize>>,
     bounds: [i32; 4],
     hidden: Hidden,
+    /// The lights the last [`Painter::draw`] drew (canvas pixels).
+    pub lights: Vec<crate::Light>,
 }
 
 impl Default for Painter {
@@ -454,7 +474,14 @@ impl Default for Painter {
 
 impl Painter {
     pub fn new() -> Self {
-        Self { serial: 0, rects: vec![], grid: HashMap::new(), bounds: [0; 4], hidden: Hidden::default() }
+        Self {
+            serial: 0,
+            rects: vec![],
+            grid: HashMap::new(),
+            bounds: [0; 4],
+            hidden: Hidden::default(),
+            lights: vec![],
+        }
     }
 
     /// Screen extent of the map when it was indexed ([x0, y0, x1, y1], hidden items excluded).
@@ -608,21 +635,13 @@ impl Painter {
         self.sync(gd, world, view);
         cache.begin_frame();
         canvas.fill([0, 0, 0, 255]);
+        self.lights.clear();
         let vis = self.in_view(gd, world, view, opts);
         for i in self.sort(gd, world, &vis) {
             let e = world.entry(i);
             let it = &e.it;
             let Some(sp) = cache.get(gd, it.shape, it.frame, it.flags & FLIPPED != 0) else { continue };
-            // People to the canvas's pixel (they walk by less than a game pixel); the scenery
-            // to whole game pixels, as the original lays it out.
-            let (px, py) = if e.traits.actor {
-                let (lx, ly, lz) = world.lag(world.id(i));
-                project_fine(it.x + lx, it.y + ly, it.z + lz, s)
-            } else {
-                let (x, y) = project(it.x, it.y, it.z);
-                (x * s, y * s)
-            };
-            let (px, py) = (px - cam.0 * s, py - cam.1 * s);
+            let (px, py) = drawn_at(world, i, s, cam);
             let ghost = unseen(world, i) && !opts.editor;
             let draw = |canvas: &mut Canvas, sp: &crate::Sprite, x, y| match ghost {
                 true => canvas.recolour(sp, x, y, |c| gd.xform.unseen(&gd.palette, c)),
@@ -634,6 +653,23 @@ impl Painter {
                     draw(canvas, &wp, px + o.dx * s - wp.xoff, py + o.dy * s - wp.yoff);
                 }
             }
+        }
+        // The lights: those in view, and those just outside whose glow reaches in (so it doesn't
+        // pop in when they come into view).
+        if !opts.lights {
+            return;
+        }
+        let m = crate::light::REACH; // (game pixels, as `view`)
+        for i in self.in_view(gd, world, [view[0] - m, view[1] - m, view[2] + 2 * m, view[3] + 2 * m], opts) {
+            let it = &world.entry(i).it;
+            let Some((r, rgb, flame, down)) = crate::light::of(it.shape, it.frame) else { continue };
+            if unseen(world, i) && !opts.editor {
+                continue;
+            }
+            let Some(sp) = cache.get(gd, it.shape, it.frame, it.flags & FLIPPED != 0) else { continue };
+            let (px, py) = drawn_at(world, i, s, cam);
+            let (x, y) = ((px - sp.xoff) as f32 + sp.w as f32 / 2.0, (py - sp.yoff) as f32 + sp.h as f32 * down);
+            self.lights.push(crate::Light { x, y, r: r * s as f32, rgb, flame, id: world.id(i) as u32 });
         }
     }
 

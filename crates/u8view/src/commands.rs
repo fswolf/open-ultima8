@@ -125,26 +125,10 @@ impl App {
             }
             Command::Settings => self.open_settings(false),
             Command::Cheats => self.open_cheats(),
-            Command::Cheat(k) if self.cheats => self.cheat_key(k),
-            // (Cheats off: the F-key does what it does unshifted.)
-            Command::Cheat(k) => {
-                use crate::cheats::CheatKey as K;
-                let plain = match k {
-                    K::Monster => Command::Settings,
-                    K::Weapons => Command::CycleUpscaler,
-                    K::Bombs => Command::ToggleCutaway,
-                    K::Hardiness | K::Restore | K::EndFights => Command::ToggleRoofs,
-                    K::Armour | K::Die => Command::ToggleEditor,
-                };
-                return self.command(plain);
-            }
-            Command::CycleUpscaler => v.mode = v.mode.next(),
-            Command::ToggleRoofs => v.opts.roofs = !v.opts.roofs,
             Command::ToggleEditor => {
                 v.opts.editor = !v.opts.editor;
                 self.windows.editor = v.opts.editor;
             }
-            Command::ToggleCutaway => v.cutaway = !v.cutaway,
             Command::ToggleFollow => {
                 v.follow = !v.follow && self.game.avatar.is_some();
                 if self.view.follow {
@@ -159,22 +143,8 @@ impl App {
                 v.follow = self.game.avatar.is_some(); // back to following the Avatar
                 self.recentre();
             }
-            Command::StopScripts => {
-                if let Some(vm) = self.game.vm() {
-                    vm.kill_all();
-                }
-                if let Some(ui) = &mut self.ui {
-                    ui.clear();
-                }
-                #[cfg(feature = "audio")]
-                if let Some(a) = &mut self.audio {
-                    a.hush();
-                }
-            }
             Command::Jump => self.jump = true,
             Command::Combat => self.combat = true,
-            Command::ToggleColourFix => v.colour_fix = !v.colour_fix,
-            Command::ToggleStats => v.stats = !v.stats,
             Command::GammaDown => v.gamma = (v.gamma - 0.1).max(0.3),
             Command::GammaUp => v.gamma = (v.gamma + 0.1).min(3.0),
             Command::Answer(n) => {

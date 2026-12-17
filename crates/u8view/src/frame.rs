@@ -278,8 +278,8 @@ impl App {
         None
     }
 
-    /// Just the name; F12 adds the frame time, and over the last second the shortest and longest
-    /// time between updates and how many were over 1.5 times the middle one.
+    /// Just the name; the frame time setting adds it, and over the last second the shortest and
+    /// longest time between updates and how many were over 1.5 times the middle one.
     pub(super) fn update_title(&mut self, win: &Window) {
         let now = Instant::now();
         // (Not every frame: setting a window's title takes the system time, which would show in

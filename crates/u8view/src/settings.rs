@@ -36,6 +36,9 @@ pub struct Settings {
     pub left_handed: bool,
     pub gamma: f32,
     pub colour_fix: bool,
+    /// Enhanced lighting (ours: off is the original's look), and its strength 0–1.
+    pub lighting: bool,
+    pub light: f32,
     /// The original's cheats: clicking the Avatar opens its developers' menu.
     pub cheats: bool,
     /// Restored content: pieces the original has but never links up (not the original game).
@@ -89,6 +92,8 @@ impl Default for Settings {
             left_handed: false,
             gamma: 1.0,
             colour_fix: false,
+            lighting: false,
+            light: 0.6,
             cheats: false,
             restored: false,
             classic_climbing: true,
@@ -157,6 +162,8 @@ impl Settings {
                 "left_handed" => s.left_handed = on,
                 "gamma" => s.gamma = v.parse::<f32>().map_or(s.gamma, |x| x.clamp(0.3, 3.0)),
                 "colour_fix" => s.colour_fix = on,
+                "lighting" => s.lighting = on,
+                "light" => s.light = v.parse::<f32>().map_or(s.light, |x| x.clamp(0.0, 1.0)),
                 "cheats" => s.cheats = on,
                 "restored" => s.restored = on,
                 "climbing" => s.classic_climbing = v != "enhanced",
@@ -189,7 +196,7 @@ impl Settings {
              version = 2\nupscaler = {}\nscale = {}\nzoom = {:.2}\nclassic_text = {}\nmusic = {}\neffects = {}\nfootsteps = {}\nvoices = {}\nvolume = {:.2}\nambience = {:.2}\n\
              cutaway = {}\nsmooth_camera = {}\nfullscreen = {}\nleft_handed = {}\ngamma = {:.1}\ncolour_fix = {}\ncheats = {}\nrestored = {}\nclimbing = {}\ncontainers = {}\n\
              discord = {}\ndata = {}\nfinished = {}\npad = {}\npad_speed = {:.1}\npad_deadzone = {:.2}\nswap_sticks = {}\ntouch_buttons = {}\nlanguage = {}\n\
-             speech_font = {}\nspeech_size = {}\nsoundtrack = {}\neffects_volume = {:.2}\nvoice_volume = {:.2}\n",
+             speech_font = {}\nspeech_size = {}\nsoundtrack = {}\neffects_volume = {:.2}\nvoice_volume = {:.2}\nlighting = {}\nlight = {:.2}\n",
             self.upscaler,
             self.scale,
             self.zoom,
@@ -224,6 +231,8 @@ impl Settings {
             if self.soundtrack { "remade" } else { "original" },
             self.effects_volume,
             self.voice_volume,
+            self.lighting,
+            self.light,
         )
     }
 

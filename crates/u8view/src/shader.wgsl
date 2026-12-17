@@ -7,6 +7,11 @@ struct U {
     m: array<vec4<f32>, 3>,
     // how far the screen has turned upside down (0–65535, 32768 over), and its height in pixels
     inv: f32, h: f32, pad: vec2<f32>,
+    // Enhanced lighting: brightness away from lights (1: as drawn), how many lights, texels per
+    // world-frame pixel; each light's middle (texels of the world frame) and 1 / its reach
+    // squared, then colour.
+    lit: vec4<f32>,
+    lights: array<vec4<f32>, 64>,
 };
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
@@ -144,6 +149,20 @@ fn inverted_row(i: i32) -> i32 {
     }
     // Premultiplied: back to straight colour for the fade and gamma.
     var c = s.rgb / max(s.a, 1e-4);
+    // Enhanced lighting: darker by the hour, lit round fires and lamps (soft-edged pools).
+    if (u.lit.x < 0.999 || u.lit.y > 0.5) {
+        let p = t / u.lit.z;
+        var glow = vec3<f32>(0.0);
+        for (var i = 0; i < i32(u.lit.y); i++) {
+            let l = u.lights[i * 2];
+            let v = p - l.xy;
+            let f = 1.0 - dot(v, v) * l.z;
+            if (f > 0.0) {
+                glow += u.lights[i * 2 + 1].rgb * f * f;
+            }
+        }
+        c = min(c * (vec3<f32>(u.lit.x) + glow), vec3<f32>(1.0));
+    }
     // The game's palette fade (rows of r, g, b weights and a constant).
     c = clamp(vec3<f32>(dot(u.m[0].xyz, c) + u.m[0].w, dot(u.m[1].xyz, c) + u.m[1].w, dot(u.m[2].xyz, c) + u.m[2].w), vec3<f32>(0.0), vec3<f32>(1.0));
     // Colour fix for displays that sRGB-encode our already-sRGB pixels (washed-out look).

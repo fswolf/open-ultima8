@@ -1,11 +1,13 @@
 //! Pixels for Ultima 8: sprites (palette → RGBA, upscaling, caching), the isometric painter that
 //! sorts and draws a [`u8engine::World`], and text. CPU-only; output is an RGBA [`Canvas`] that
 //! any presenter (the wgpu viewer, a PNG writer) can show.
+pub mod light;
 pub mod painter;
 pub mod sprite;
 pub mod text;
 pub mod upscale;
 
+pub use light::Light;
 pub use painter::{project_fine, DrawOpts, Painter};
 pub use sprite::{Sprite, SpriteCache};
 pub use upscale::Upscaler;
