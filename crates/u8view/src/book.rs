@@ -41,6 +41,8 @@ impl App {
             a.change_volume(s.volume - a.volume);
             a.set_ambience(s.ambience);
             (a.sfx_on, a.steps_on, a.voices_on) = (s.effects, s.footsteps, s.voices);
+            a.set_effects_volume(s.effects_volume);
+            a.set_voice_volume(s.voice_volume);
             a.set_remade(s.soundtrack);
             if !s.music {
                 a.music_off();
@@ -87,6 +89,7 @@ impl App {
             (s.music, s.effects, s.footsteps, s.voices, s.volume, s.ambience) =
                 (a.music_on(), a.sfx_on, a.steps_on, a.voices_on, a.volume, a.ambience);
             s.soundtrack = a.remade;
+            (s.effects_volume, s.voice_volume) = (a.effects_volume, a.voice_volume);
         }
         s
     }
@@ -203,7 +206,8 @@ impl App {
             Some(panel::Out::Change(panel::Row::Set(s), d, wrap)) => self.change_setting(s, d, wrap),
             Some(panel::Out::Change(panel::Row::Cheat(c), d, wrap)) => self.change_cheat(c, d, wrap),
             Some(panel::Out::Type(panel::Row::Cheat(c), digit)) => self.type_cheat(c, digit),
-            Some(panel::Out::Type(panel::Row::Set(_), _)) | None => {}
+            Some(panel::Out::Set(panel::Row::Set(s), v)) => self.set_level(s, v),
+            Some(panel::Out::Type(panel::Row::Set(_), _) | panel::Out::Set(panel::Row::Cheat(_), _)) | None => {}
         }
         self.refresh_panel();
         self.dirty = true;
@@ -213,12 +217,15 @@ impl App {
     pub(super) fn refresh_panel(&mut self) {
         let Some((kind, tab)) = self.panel.as_ref().map(|p| (p.kind, p.tab)) else { return };
         let rows = match kind {
-            panel::Kind::Cheats => self.cheat_rows(tab),
+            panel::Kind::Cheats => self.cheat_rows(tab).into_iter().map(|(r, l, v)| (r, l, v, None)).collect(),
             panel::Kind::Settings => panel::ON_TAB
                 .get(tab)
                 .map(|t| {
                     t.iter()
-                        .filter_map(|&s| self.setting_row(s).map(|(l, v)| (panel::Row::Set(s), l.to_string(), v)))
+                        .filter_map(|&s| {
+                            let (l, v) = self.setting_row(s)?;
+                            Some((panel::Row::Set(s), l.to_string(), v, self.level(s)))
+                        })
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -226,6 +233,45 @@ impl App {
         if let Some(p) = &mut self.panel {
             p.rows = rows;
         }
+    }
+
+    /// A setting shown as a slider: its level, 0 to 1.
+    fn level(&self, s: panel::Setting) -> Option<f32> {
+        #[cfg(feature = "audio")]
+        {
+            use panel::Setting::*;
+            let a = self.audio.as_ref()?;
+            match s {
+                Volume => Some(a.volume),
+                EffectsVolume => Some(a.effects_volume),
+                VoiceVolume => Some(a.voice_volume),
+                Ambience => Some(a.ambience),
+                _ => None,
+            }
+        }
+        #[cfg(not(feature = "audio"))]
+        {
+            let _ = s;
+            None
+        }
+    }
+
+    /// A slider set to `v` (0 to 1), clicked or dragged.
+    pub(super) fn set_level(&mut self, s: panel::Setting, v: f32) {
+        #[cfg(feature = "audio")]
+        if let Some(a) = &mut self.audio {
+            use panel::Setting::*;
+            match s {
+                Volume => a.change_volume(v - a.volume),
+                EffectsVolume => a.set_effects_volume(v),
+                VoiceVolume => a.set_voice_volume(v),
+                Ambience => a.set_ambience(crate::audio::level(v)),
+                _ => {}
+            }
+        }
+        #[cfg(not(feature = "audio"))]
+        let _ = (s, v);
+        self.keep_settings();
     }
 
     /// A setting's label and value (None: not in this build).
@@ -280,13 +326,18 @@ impl App {
             #[cfg(feature = "audio")]
             Effects => ("Sound effects", on(audio?.sfx_on)),
             #[cfg(feature = "audio")]
+            EffectsVolume => ("Effects volume", percent(audio?.effects_volume)),
+            #[cfg(feature = "audio")]
             Footsteps => ("Footsteps", on(audio?.steps_on)),
             #[cfg(feature = "audio")]
             Voices => ("Voices", if self.voices.any() { on(audio?.voices_on) } else { "No voice pack".into() }),
             #[cfg(feature = "audio")]
-            Ambience => ("Ambient sounds", tenths(audio?.ambience)),
+            VoiceVolume => ("Voice volume", percent(audio?.voice_volume)),
+            #[cfg(feature = "audio")]
+            Ambience => ("Ambient sounds", percent(audio?.ambience)),
             #[cfg(not(feature = "audio"))]
-            Music | Soundtrack | Volume | Song | Effects | Footsteps | Voices | Ambience => {
+            Music | Soundtrack | Volume | Song | Effects | EffectsVolume | Footsteps | Voices | VoiceVolume
+            | Ambience => {
                 audio?;
                 return None;
             }
@@ -365,15 +416,10 @@ impl App {
                     a.set_remade(!a.remade);
                 }
             }
-            Volume | Ambience =>
-            {
-                #[cfg(feature = "audio")]
-                if let Some(a) = &mut self.audio {
-                    match s {
-                        Volume => a.change_volume(by(a.volume, crate::audio::VOLUME_STEP, 0.0, 1.0) - a.volume),
-                        _ => a.set_ambience(by(a.ambience, 0.1, 0.0, 1.0)),
-                    }
-                }
+            // (The levels by 1%: held arrows sweep them.)
+            Volume | EffectsVolume | VoiceVolume | Ambience => {
+                let now = self.level(s).unwrap_or(0.0);
+                self.set_level(s, by(now, 0.01, 0.0, 1.0));
             }
             Buttons => flip(&mut self.swapped),
             Pad | PadSpeed | Deadzone | SwapSticks => {

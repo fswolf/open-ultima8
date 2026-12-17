@@ -716,9 +716,10 @@ impl Avatar {
         true
     }
 
-    /// Show frame `step` of `act`.
+    /// Show frame `step` of `act`, as starting it (its hanging status too).
     fn pose(&mut self, gd: &GameData, it: &mut Item, act: usize, step: usize) {
         if let Some(f) = anim_frame(gd, it.shape, act, self.dir, step) {
+            crate::world::hang_status(gd, it, act);
             show(it, f);
             self.pose = (act, step);
         }

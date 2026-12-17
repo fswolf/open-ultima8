@@ -622,6 +622,10 @@ impl App {
         if let Some(p) = &mut self.panel {
             self.dirty |= p.hover(gx, gy);
         }
+        // (A slider held: it follows the pointer.)
+        if let Some(out) = self.panel.as_mut().and_then(|p| p.drag(gx, gy)) {
+            self.panel_out(Some(out));
+        }
     }
 
     /// A mouse button (or a finger, or the pad, as one), wherever it goes: the slider, a film, the
@@ -655,9 +659,13 @@ impl App {
             return;
         }
         if self.panel.is_some() {
-            // The settings: a click works them, the other button puts them away.
+            // The settings: a click works them (a slider follows the pointer while held), the
+            // other button puts them away.
             if !down {
                 (self.left, self.right) = (false, false);
+                if let Some(p) = &mut self.panel {
+                    p.release();
+                }
                 return;
             }
             let left = matches!((button, self.swapped), (MouseButton::Left, false) | (MouseButton::Right, true));

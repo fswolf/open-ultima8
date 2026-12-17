@@ -370,7 +370,9 @@ impl Game {
             // Off an edge mid-move: on the way he was going as he falls (ANIMPRIM.C
             // checkGravity: hurl(the frame's move, gravity 2)).
             Some(v) if v != (0, 0, 0) => self.hurl(AVATAR, v, 2, None),
-            Some(_) => self.fall(AVATAR),
+            // (In place: as a fall, but sent off whether or not he's hanging: checkGravity hurls,
+            // only Item::fall asks. A pull-up, marked hanging, ends unsupported and he drops.)
+            Some(_) => self.hurl(AVATAR, (0, 0, 0), crate::gravity::GRAVITY, None),
             None => {}
         }
         self.step_contacts(AVATAR);

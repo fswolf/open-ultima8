@@ -22,6 +22,9 @@ pub struct Settings {
     pub voices: bool,
     /// A remade soundtrack played, where one is found.
     pub soundtrack: bool,
+    /// The sound effects' and spoken lines' levels, 0–1.
+    pub effects_volume: f32,
+    pub voice_volume: f32,
     /// 0–1.
     pub volume: f32,
     /// Background sounds (fires, drips, fountains), 0–1.
@@ -76,6 +79,8 @@ impl Default for Settings {
             footsteps: true,
             voices: true,
             soundtrack: true,
+            effects_volume: 1.0,
+            voice_volume: 1.0,
             volume: 0.5,
             ambience: 0.5,
             cutaway: true,
@@ -142,6 +147,8 @@ impl Settings {
                 "footsteps" => s.footsteps = on,
                 "voices" => s.voices = on,
                 "soundtrack" => s.soundtrack = v != "original",
+                "effects_volume" => s.effects_volume = v.parse::<f32>().map_or(s.effects_volume, |x| x.clamp(0.0, 1.0)),
+                "voice_volume" => s.voice_volume = v.parse::<f32>().map_or(s.voice_volume, |x| x.clamp(0.0, 1.0)),
                 "volume" => s.volume = v.parse::<f32>().map_or(s.volume, |x| x.clamp(0.0, 1.0)),
                 "ambience" => s.ambience = v.parse::<f32>().map_or(s.ambience, |x| x.clamp(0.0, 1.0)),
                 "cutaway" => s.cutaway = on,
@@ -179,10 +186,10 @@ impl Settings {
     pub fn to_text(&self) -> String {
         format!(
             "# Open Ultima8 settings (written by the game; edit while it isn't running)\n\
-             version = 2\nupscaler = {}\nscale = {}\nzoom = {:.2}\nclassic_text = {}\nmusic = {}\neffects = {}\nfootsteps = {}\nvoices = {}\nvolume = {:.2}\nambience = {:.1}\n\
+             version = 2\nupscaler = {}\nscale = {}\nzoom = {:.2}\nclassic_text = {}\nmusic = {}\neffects = {}\nfootsteps = {}\nvoices = {}\nvolume = {:.2}\nambience = {:.2}\n\
              cutaway = {}\nsmooth_camera = {}\nfullscreen = {}\nleft_handed = {}\ngamma = {:.1}\ncolour_fix = {}\ncheats = {}\nrestored = {}\nclimbing = {}\ncontainers = {}\n\
              discord = {}\ndata = {}\nfinished = {}\npad = {}\npad_speed = {:.1}\npad_deadzone = {:.2}\nswap_sticks = {}\ntouch_buttons = {}\nlanguage = {}\n\
-             speech_font = {}\nspeech_size = {}\nsoundtrack = {}\n",
+             speech_font = {}\nspeech_size = {}\nsoundtrack = {}\neffects_volume = {:.2}\nvoice_volume = {:.2}\n",
             self.upscaler,
             self.scale,
             self.zoom,
@@ -215,6 +222,8 @@ impl Settings {
             self.speech_font,
             self.speech_size,
             if self.soundtrack { "remade" } else { "original" },
+            self.effects_volume,
+            self.voice_volume,
         )
     }
 
@@ -276,6 +285,8 @@ mod tests {
             footsteps: false,
             voices: false,
             soundtrack: false,
+            effects_volume: 0.37,
+            voice_volume: 0.81,
             speech_font: true,
             speech_size: 3,
             ..Default::default()

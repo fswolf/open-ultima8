@@ -74,6 +74,7 @@ impl Avatar {
                 stopped: false,
                 leap,
             });
+            world.starts(gd, AVATAR, action);
             self.over &= action != action::STEP; // (the step over the edge, taken)
             self.last = (action, dir);
             // Exertion: swings and kicks; climbs by their height (a pull-up as 40).

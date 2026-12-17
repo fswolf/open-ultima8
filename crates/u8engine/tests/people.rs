@@ -1131,8 +1131,12 @@ fn stratos_sets_the_avatar_down_on_her_rock() {
         let Some(mut g) = saved(2) else { return };
         g.put_avatar(37, (10700, 17260, 112)); // (on her rock, in her egg's reach)
         let mut asks: Vec<(usize, u16, Vec<String>)> = vec![];
+        let mut held = 0;
         for t in 0..90 * 30 {
             g.update(1.0 / 30.0, &Input::default());
+            if g.in_stasis() {
+                held = held.max(g.world.get(AVATAR).unwrap().z);
+            }
             for e in g.take_events() {
                 match e {
                     UiEvent::Bark { pid, .. } => g.vm().unwrap().finish(pid, 0),
@@ -1148,5 +1152,12 @@ fn stratos_sets_the_avatar_down_on_her_rock() {
         let a = g.world.get(AVATAR).unwrap();
         assert_eq!((a.x, a.y, a.z), (10734, 17325, 112), "answering after {delay} ticks");
         assert!(!g.in_stasis() && !g.stats.get(AVATAR).unwrap().dead);
+        assert!(held > 112 + 40, "held up while she has him: {held}");
+        // (Her script leaves his hanging status on; his next move takes it off: ANIMPRIM.C.)
+        for _ in 0..20 {
+            g.update(1.0 / 30.0, &Input { dir: Some(3), ..Default::default() });
+        }
+        let a = g.world.get(AVATAR).unwrap();
+        assert_eq!((a.flags & 0x1000, a.z), (0, 112), "on his way, on the rock");
     }
 }

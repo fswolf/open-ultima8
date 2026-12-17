@@ -127,6 +127,9 @@ struct Mixer {
     next_track: Option<Track>,
     voices: Vec<Voice>,
     sfx_gain: f32,
+    /// The player's levels (0–1) for sound effects and for spoken lines (voice packs, the Titans).
+    effects: f32,
+    speech: f32,
     /// How far the other sounds are turned down for a voice pack's line (0 to 1, eased).
     ducked: f32,
 }
@@ -156,9 +159,13 @@ impl Mixer {
         // (Eased over about a tenth of a second, a callback's worth at a time.)
         let want = self.voices.iter().any(|v| v.ducks) as u8 as f32;
         self.ducked += (want - self.ducked).clamp(-0.1, 0.1);
-        let (g, ducked) = (self.sfx_gain, self.ducked);
+        let (g, ducked, effects, speech) = (self.sfx_gain, self.ducked, self.effects, self.speech);
         self.voices.retain_mut(|v| {
-            let g = if v.ducks { g } else { g * (1.0 - DUCK * ducked) };
+            let g = match v.kind {
+                Kind::Speech => g * speech,
+                _ if v.ducks => g,
+                _ => g * effects * (1.0 - DUCK * ducked),
+            };
             let n = v.pcm.len();
             for (a, b) in l.iter_mut().zip(r.iter_mut()) {
                 if v.pos >= n as f64 {
@@ -216,7 +223,7 @@ const DUCK: f32 = 0.65;
 /// A voice pack's clips are evened out to this loudest point (their own levels vary by voice).
 const CLIP_PEAK: f32 = 0.8;
 
-/// The music volume's step, in the settings and on the keys (9 and 0).
+/// The music volume's step on the keys (9 and 0); the settings go by 1%.
 pub const VOLUME_STEP: f32 = 0.05;
 
 /// Footsteps' levels against other effects, walking and running.
@@ -228,6 +235,11 @@ const QUIETER: [u16; 2] = [
     0x7a, // the hourglass's tick (HOURGLAS, as it turns; nothing else plays it)
     0xa3, // dripping water (DRIPS, DRIPS2: each drip as it animates)
 ];
+
+/// A level from the settings: 0 to 1, by 1%.
+pub fn level(v: f32) -> f32 {
+    ((v * 100.0).round() / 100.0).clamp(0.0, 1.0)
+}
 
 /// Left and right gains for a sound at `vol` (0–1) panned `pan` (−1 left … 1 right).
 fn gain(vol: f32, pan: f32) -> [f32; 2] {
@@ -257,6 +269,9 @@ pub struct Audio {
     pub songs: Vec<music::Song>,
     pub current: Option<usize>,
     pub volume: f32,
+    /// The player's levels for sound effects and spoken lines, 0–1.
+    pub effects_volume: f32,
+    pub voice_volume: f32,
     /// Music switched off by the player.
     off: bool,
     /// The song scripts last asked for (resumed when music is switched back on).
@@ -287,7 +302,7 @@ impl Audio {
         let device = cpal::default_host().default_output_device().ok_or_else(|| anyhow!("no audio output device"))?;
         let cfg = device.default_output_config()?;
         let rate = cfg.sample_rate();
-        let mix = Arc::new(Mutex::new(Mixer { sfx_gain: 0.8, ..Default::default() }));
+        let mix = Arc::new(Mutex::new(Mixer { sfx_gain: 0.8, effects: 1.0, speech: 1.0, ..Default::default() }));
         let music =
             u8data::find_file(data, "SOUND/MUSIC.FLX").ok().and_then(|p| Flex::parse(std::fs::read(p).ok()?).ok());
         let songs = music.as_ref().map(music::songs).unwrap_or_default();
@@ -338,6 +353,8 @@ impl Audio {
             songs,
             current: None,
             volume: 0.5,
+            effects_volume: 1.0,
+            voice_volume: 1.0,
             off: false,
             wanted: None,
             combat: false,
@@ -480,8 +497,20 @@ impl Audio {
 
     /// The music's volume changed by `d`, kept to the steps (5%).
     pub fn change_volume(&mut self, d: f32) {
-        self.volume = (((self.volume + d) / VOLUME_STEP).round() * VOLUME_STEP).clamp(0.0, 1.0);
+        self.volume = level(self.volume + d);
         self.set_music_level(1.0);
+    }
+
+    /// The sound effects' level (0–1, by 1%).
+    pub fn set_effects_volume(&mut self, v: f32) {
+        self.effects_volume = level(v);
+        self.mixer().effects = self.effects_volume;
+    }
+
+    /// Spoken lines' level (0–1, by 1%): voice packs, the Titans and the Guardian.
+    pub fn set_voice_volume(&mut self, v: f32) {
+        self.voice_volume = level(v);
+        self.mixer().speech = self.voice_volume;
     }
 
     /// The music at `level` (0–1) of its volume, while a film fades it out.
@@ -805,7 +834,7 @@ mod tests {
 
     #[test]
     fn mixer_resamples_pans_and_retires_voices() {
-        let mut m = Mixer { sfx_gain: 1.0, ..Default::default() };
+        let mut m = Mixer { sfx_gain: 1.0, effects: 1.0, speech: 1.0, ..Default::default() };
         m.voices.push(voice(vec![0.0, 1.0], 0.5, false));
         let (mut l, mut r) = (vec![0.0; 6], vec![0.0; 6]);
         m.render(&mut l, &mut r);
@@ -821,7 +850,7 @@ mod tests {
     /// eased in, and back up once it's over; the line itself isn't turned down.
     #[test]
     fn a_voice_line_turns_the_rest_down() {
-        let mut m = Mixer { sfx_gain: 1.0, ..Default::default() };
+        let mut m = Mixer { sfx_gain: 1.0, effects: 1.0, speech: 1.0, ..Default::default() };
         m.voices.push(voice(vec![1.0], 1.0, true)); // (the wind)
         let line = Voice { ducks: true, volume: 0.0, ..voice(vec![1.0; 40], 1.0, false) };
         m.voices.push(line);

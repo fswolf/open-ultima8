@@ -24,10 +24,13 @@ pub enum Setting {
     Volume,
     Song,
     Effects,
+    /// The sound effects' level.
+    EffectsVolume,
     /// Footsteps on or off.
     Footsteps,
-    /// People's lines spoken (a voice pack) or not.
+    /// People's lines spoken (a voice pack) or not, and their level.
     Voices,
+    VoiceVolume,
     /// Background sounds' level (fires, drips, fountains).
     Ambience,
     Buttons,
@@ -64,7 +67,7 @@ pub const ON_TAB: [&[Setting]; 4] = {
     use Setting::*;
     [
         &[Upscaler, Scale, Zoom, Fullscreen, Brightness, ColourFix, SmoothCamera, FrameTime],
-        &[Music, Soundtrack, Volume, Song, Effects, Footsteps, Voices, Ambience],
+        &[Music, Soundtrack, Volume, Song, Effects, EffectsVolume, Footsteps, Voices, VoiceVolume, Ambience],
         &[Buttons, Pad, PadSpeed, Deadzone, SwapSticks, TouchButtons],
         &[
             TextStyle, SpeechFont, SpeechSize, Cutaway, Roofs, Follow, Climbing, Containers, Cheats, Restored, Discord,
@@ -170,11 +173,12 @@ impl Kind {
 }
 
 /// What the player did: change a row by a step (`wrap`: past the end goes round, as Enter and
-/// clicks do; the arrows stop at the ends), type a digit into it (None: take the last one off),
-/// or put the panel away.
+/// clicks do; the arrows stop at the ends), set a slider's level (0–1, clicked or dragged), type
+/// a digit into a row (None: take the last one off), or put the panel away.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Out {
     Change(Row, i32, bool),
+    Set(Row, f32),
     Type(Row, Option<u32>),
     Close,
 }
@@ -184,6 +188,8 @@ enum Hit {
     Tab(usize),
     /// A row, and which part: -1 its "less" arrow, 1 its "more" arrow, 0 elsewhere.
     Row(usize, i32),
+    /// A row's slider: its bar's left edge and width.
+    Slider(usize, i32, i32),
     Close,
     Panel,
 }
@@ -208,8 +214,10 @@ pub struct Panel {
     /// The highlighted row (or, on the keys tab, the first line shown).
     pub row: usize,
     scroll: usize,
-    /// The current tab's rows: (row, label, value), from the viewer.
-    pub rows: Vec<(Row, String, String)>,
+    /// The current tab's rows: (row, label, value, a slider's level 0–1), from the viewer.
+    pub rows: Vec<(Row, String, String, Option<f32>)>,
+    /// A slider being dragged: its row, bar's left edge and width.
+    held: Option<(usize, i32, i32)>,
     /// Opened from the book's Options: putting it away goes back there.
     pub from_menu: bool,
     hits: Vec<([i32; 4], Hit)>,
@@ -222,7 +230,17 @@ impl Panel {
     }
 
     pub fn of(kind: Kind, from_menu: bool) -> Self {
-        Self { kind, tab: 0, row: 0, scroll: 0, rows: vec![], from_menu, hits: vec![], font: PageFont::new() }
+        Self {
+            kind,
+            tab: 0,
+            row: 0,
+            scroll: 0,
+            rows: vec![],
+            held: None,
+            from_menu,
+            hits: vec![],
+            font: PageFont::new(),
+        }
     }
 
     fn on_keys(&self) -> bool {
@@ -311,7 +329,7 @@ impl Panel {
     /// The pointer moved: the row under it is highlighted. True if that changed.
     pub fn hover(&mut self, x: i32, y: i32) -> bool {
         match self.hit(x, y) {
-            Some(Hit::Row(i, _)) if i != self.row && !self.on_keys() => {
+            Some(Hit::Row(i, _) | Hit::Slider(i, ..)) if i != self.row && !self.on_keys() => {
                 self.row = i;
                 true
             }
@@ -327,10 +345,26 @@ impl Panel {
                 self.row = i;
                 return self.change(if part == 0 { 1 } else { part }, part == 0);
             }
+            Some(Hit::Slider(i, x0, w)) => {
+                (self.row, self.held) = (i, Some((i, x0, w)));
+                return self.drag(x, y);
+            }
             Some(Hit::Close) | None => return Some(Out::Close),
             _ => {}
         }
         None
+    }
+
+    /// The pointer moved with a slider held: its level where the pointer is.
+    pub fn drag(&mut self, x: i32, _y: i32) -> Option<Out> {
+        let (i, x0, w) = self.held?;
+        let row = self.rows.get(i)?.0;
+        Some(Out::Set(row, ((x - x0) as f32 / w.max(1) as f32).clamp(0.0, 1.0)))
+    }
+
+    /// The button let go: no slider held.
+    pub fn release(&mut self) {
+        self.held = None;
     }
 
     /// The wheel: down the rows (the keys tab scrolls).
@@ -407,7 +441,7 @@ impl Panel {
             );
         } else {
             let rows = self.rows.clone();
-            for (i, (_, label, value)) in rows.iter().enumerate().skip(self.scroll).take(n) {
+            for (i, (_, label, value, level)) in rows.iter().enumerate().skip(self.scroll).take(n) {
                 let y = r[1] + TOP + (i - self.scroll) as i32 * ROW;
                 let row = [x0 - 4, y - 1, x1 - x0 + 8, ROW - 1];
                 let on = i == self.row;
@@ -415,15 +449,32 @@ impl Panel {
                     fill(canvas, px(row), [62, 46, 30, 255]);
                 }
                 self.put(canvas, ss, label, TEXT, if on { LIGHT } else { DIM }, (x0, y), Align::Left);
-                // "‹ value ›": the arrows step it, the rest of the row goes on round.
+                // "‹ value ›": the arrows step it, the rest of the row goes on round. A level: a
+                // bar to click or drag, its value beside it (the arrows step it by 1%).
                 let value_w = 96;
                 let vx = x1 - value_w;
-                self.put(canvas, ss, value, TEXT, if on { GOLD } else { LIGHT }, (vx + value_w / 2, y), Align::Centre);
+                let ink = if on { GOLD } else { LIGHT };
+                hits.push((row, Hit::Row(i, 0)));
+                if let Some(level) = level {
+                    let (bx, bw) = (vx - 40, value_w + 4);
+                    let mid = y + ROW / 2 - 1;
+                    fill(canvas, px([bx, mid - 1, bw, 3]), [70, 62, 78, 255]);
+                    let filled = (bw as f32 * level).round() as i32;
+                    fill(
+                        canvas,
+                        px([bx, mid - 1, filled, 3]),
+                        if on { [196, 150, 82, 255] } else { [150, 128, 96, 255] },
+                    );
+                    fill(canvas, px([bx + filled - 2, mid - 4, 4, 9]), [ink[0], ink[1], ink[2], 255]);
+                    self.put(canvas, ss, value, TEXT, ink, (x1 - 2, y), Align::Right);
+                    hits.push(([bx - 4, row[1], bw + 8, row[3]], Hit::Slider(i, bx, bw)));
+                    continue;
+                }
+                self.put(canvas, ss, value, TEXT, ink, (vx + value_w / 2, y), Align::Centre);
                 if on {
                     self.put(canvas, ss, "‹", TEXT, GOLD, (vx + 2, y), Align::Centre);
                     self.put(canvas, ss, "›", TEXT, GOLD, (x1 - 2, y), Align::Centre);
                 }
-                hits.push((row, Hit::Row(i, 0)));
                 hits.push(([vx - 6, row[1], 18, row[3]], Hit::Row(i, -1)));
                 hits.push(([x1 - 12, row[1], 16, row[3]], Hit::Row(i, 1)));
             }
@@ -458,7 +509,12 @@ impl Panel {
     #[allow(clippy::too_many_arguments)]
     fn put(&self, canvas: &mut Canvas, ss: u32, s: &str, px: f32, ink: [u8; 3], at: (i32, i32), a: Align) {
         let img = self.font.render_ink(&[s.to_string()], px, ss, ink);
-        let x = at.0 * ss as i32 - if a == Align::Centre { img.w as i32 / 2 } else { 0 };
+        let x = at.0 * ss as i32
+            - match a {
+                Align::Left => 0,
+                Align::Centre => img.w as i32 / 2,
+                Align::Right => img.w as i32,
+            };
         text::draw_blended(canvas, &img, x, at.1 * ss as i32);
     }
 }
@@ -467,6 +523,7 @@ impl Panel {
 enum Align {
     Left,
     Centre,
+    Right,
 }
 
 /// Cover canvas pixels [x, y, w, h] with a colour (alpha `c[3]`), over what's there.
@@ -490,7 +547,7 @@ mod tests {
 
     fn panel() -> Panel {
         let mut p = Panel::new(false);
-        p.rows = ON_TAB[0].iter().map(|&s| (Row::Set(s), format!("{s:?}"), "on".into())).collect();
+        p.rows = ON_TAB[0].iter().map(|&s| (Row::Set(s), format!("{s:?}"), "on".into(), None)).collect();
         p
     }
 
@@ -501,7 +558,7 @@ mod tests {
         for (i, s) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(s), "{s:?} twice");
         }
-        assert_eq!(all.len(), 35);
+        assert_eq!(all.len(), 37);
     }
 
     /// The keys: up and down choose, left and right change (stopping at the ends), Enter goes on
@@ -563,6 +620,30 @@ mod tests {
         p.draw(&mut Canvas::new(&mut px, vw, vh), 1, (vw, vh));
         assert_eq!(p.scroll + n, KEYS.len());
         assert!(px.chunks(4).any(|c| c[3] > 0 && c[0] > 200), "drawn, gold and light letters");
+    }
+
+    /// A level is a bar: a click on it sets it where the click is, dragging follows the pointer
+    /// until the button's let go, and the arrow keys step it by one.
+    #[test]
+    fn a_level_is_a_slider() {
+        let mut p = Panel::new(false);
+        p.set_tab(1);
+        p.rows = ON_TAB[1].iter().map(|&s| (Row::Set(s), format!("{s:?}"), "50%".into(), Some(0.5))).collect();
+        let (vw, vh) = (320, 200);
+        let mut px = vec![0u8; (vw * vh * 4) as usize];
+        p.draw(&mut Canvas::new(&mut px, vw, vh), 1, (vw, vh));
+        let r = Panel::rect((vw, vh));
+        let (y, x1) = (r[1] + TOP + 2 * ROW + 5, r[0] + r[2] - 10); // the third row
+        let (bx, bw) = (x1 - 96 - 40, 100);
+        let Some(Out::Set(row, v)) = p.click(bx + bw / 4, y) else { panic!("a level") };
+        assert_eq!(row, p.rows[2].0);
+        assert!((v - 0.25).abs() < 0.01, "where it's clicked: {v}");
+        let Some(Out::Set(_, v)) = p.drag(bx + bw * 3 / 4, y + 30) else { panic!("held") };
+        assert!((v - 0.75).abs() < 0.01, "follows the pointer, off the row too: {v}");
+        assert_eq!(p.drag(bx + 500, y), Some(Out::Set(row, 1.0)), "no further than full");
+        p.release();
+        assert_eq!(p.drag(bx, y), None, "let go");
+        assert_eq!(p.key(KeyCode::ArrowLeft, false), Some(Out::Change(row, -1, false)), "a step down");
     }
 
     /// The controls list's two columns don't run into each other or off the panel.

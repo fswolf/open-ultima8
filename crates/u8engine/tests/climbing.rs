@@ -478,3 +478,50 @@ fn random_play_by_the_castle_wall_never_leaves_him_up() {
         }
     }
 }
+
+/// The Avatar's hanging status (0x1000) as his actions have it (ANIMPRIM.C): Stratos's scene
+/// sets it on him and nothing takes it off, so a standing jump stopped by the tomb's wall on
+/// map 50 left him in the air for good (the tester's save after Stratos: 0x1401). His next
+/// action takes it off: he's down within 2 seconds and walks; without it, as before.
+#[test]
+#[ignore]
+fn after_stratos_a_jump_stopped_by_a_wall_comes_down() {
+    const NW: usize = 7;
+    for flags in [0x1401u16, 0x0401] {
+        let Some(mut g) = saved(0) else { return };
+        g.put_avatar(50, (15664, 6092, 48));
+        let it = g.world.get(AVATAR).unwrap();
+        g.world.set(&g.data, AVATAR, u8data::map::Item { x: 15664, y: 6092, z: 48, flags, ..it });
+        g.avatar.as_mut().unwrap().dir = NW;
+        tick(&mut g, Input { jump: true, dir: Some(NW), ..Default::default() });
+        (0..60).for_each(|_| tick(&mut g, Input::default()));
+        assert_eq!(here(&g), (15592, 6020, 48), "down ({flags:#x})");
+        assert_eq!(g.world.get(AVATAR).unwrap().flags & 0x1000, 0, "not hanging");
+        let p = here(&g);
+        (0..30).for_each(|_| tick(&mut g, Input { dir: Some(4), ..Default::default() }));
+        assert_ne!(here(&g), p, "and walks ({flags:#x})");
+    }
+}
+
+/// Hanging from a ledge (B6), the status is on. Let go (onto the stump just under him), it's off. Pulled up, it stays
+/// on through the pull-up (an action marked hanging too) and after, as nothing more plays
+/// (WORLD.C plays only the pull-up), until his next move.
+#[test]
+#[ignore]
+fn hanging_status_while_he_hangs() {
+    let bit = |g: &Game| g.world.get(AVATAR).unwrap().flags & 0x1000 != 0;
+    for pull in [true, false] {
+        let Some(mut g) = put(true, 40, (14111, 1839, 104), N) else { return };
+        let (hung, _) = fall_holding(&mut g, N);
+        assert!(hung.is_some() && bit(&g), "on while hanging");
+        let hold = Input { dir: Some(N), ..Default::default() };
+        tick(&mut g, if pull { Input { jump: true, ..hold } } else { Input::default() });
+        let top = (0..60).map(|_| (tick(&mut g, Input::default()), here(&g).2).1).max();
+        assert!(!hanging(&g), "not hanging");
+        if pull {
+            assert_eq!(top, Some(128), "up on top");
+            (0..30).for_each(|_| tick(&mut g, hold));
+        }
+        assert!(!bit(&g), "off once he's moved on ({})", if pull { "up" } else { "down" });
+    }
+}

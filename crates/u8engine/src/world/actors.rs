@@ -94,6 +94,15 @@ const LOOPING: u16 = 0x0004;
 const UNSTOPPABLE: u16 = 0x0008;
 /// Hangs in the air: failing, it doesn't fall (ASTREAM.H hanging).
 const HANGING: u16 = 0x0080;
+
+/// Someone starts `action`: their hanging status (0x1000) on if ANIM.DAT marks the action
+/// hanging, off if not (ANIMPRIM.C process). Gravity won't drop someone with it (GRAVITY.C fall),
+/// so a script's lift (STRATOS) holds them only until their next action.
+pub fn hang_status(gd: &GameData, it: &mut Item, action: usize) {
+    let hangs = gd.anims.get(it.shape, action).is_some_and(|a| a.flags & HANGING != 0);
+    it.flags = if hangs { it.flags | item_flag::HANGING } else { it.flags & !item_flag::HANGING };
+}
+
 /// The last action of one whose action failed (ANIMPRIM.C failFunction).
 const FAILED: usize = 61;
 /// The actor is gone once the action ends (ASTREAM.H destroyActor): the deaths of ghosts, skulls,
@@ -179,12 +188,23 @@ impl World {
         self.play_part(gd, id, action, dir, 0)
     }
 
+    /// `id` starts `action`: its hanging status set by it ([`hang_status`]).
+    pub fn starts(&mut self, gd: &GameData, id: ObjId, action: usize) {
+        let Some(mut it) = self.get(id) else { return };
+        let was = it.flags;
+        hang_status(gd, &mut it, action);
+        if it.flags != was {
+            self.set(gd, id, it);
+        }
+    }
+
     /// [`play`](Self::play), stopping after `steps` frames (0: all of them). A two-step action
     /// cut short doesn't count as a step taken (the same foot leads next time).
     pub fn play_part(&mut self, gd: &GameData, id: ObjId, action: usize, dir: usize, steps: usize) -> Option<u32> {
         let it = self.get(id)?;
         let before = Some(it);
         let a = gd.anims.get(it.shape, action)?;
+        self.starts(gd, id, action);
         let mut frames = self.frames_to_play(id, action, a.flags, a.frames.get(dir)?.len());
         let cut = steps > 0 && steps < frames.len();
         if cut {

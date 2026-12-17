@@ -21,7 +21,7 @@ mod scenery;
 mod search;
 
 use actors::Acting;
-pub use actors::{anim_range, two_step, Overlay, Target};
+pub use actors::{anim_range, hang_status, two_step, Overlay, Target};
 use scenery::anim_info;
 
 /// Object id: the NPC number for actors (1 = Avatar), 256+ for everything else.
