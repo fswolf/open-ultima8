@@ -414,6 +414,8 @@ How the pieces fit and where to add things: [ARCHITECTURE.md](ARCHITECTURE.md).
   it isn't included, get it from him.
 - Ultima VIII: Pagan was made by Origin Systems. Ultima is a trademark of Electronic Arts. This
   is an unofficial fan project, not affiliated with or endorsed by Electronic Arts.
+- A big thank you to everyone who has tested Open Ultima 8, and above all to our main tester,
+  **Rafael Losada**, whose many reports made this project what it is.
 
 ## License
 
