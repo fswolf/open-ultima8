@@ -130,9 +130,16 @@ all work too. **F1 → Keys** lists every control.
 remembered between runs (in `open-ultima8/settings.cfg` under `~/.config`, or `%APPDATA%` on
 Windows).
 
-<p align="center">
-  <img src="docs/screenshots/settings.jpg" width="720" alt="The settings panel over the castle: Video, Sound, Controls, Game and Keys tabs">
-</p>
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/screenshots/settings-graphics.png" alt="The settings panel's Graphics tab: upscaler, sizes, brightness, enhanced lighting and its strength"><br><sub>Graphics</sub></td>
+    <td width="50%" align="center"><img src="docs/screenshots/settings-sound.png" alt="The settings panel's Sound tab: music, soundtrack, volumes, footsteps, voices and ambient sounds"><br><sub>Sound</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="docs/screenshots/settings-controls.png" alt="The settings panel's Controls tab: mouse buttons, controller, pointer speed, deadzone, touch buttons"><br><sub>Controls</sub></td>
+    <td width="50%" align="center"><img src="docs/screenshots/settings-game.png" alt="The settings panel's Game tab: dialogue, speech, buildings, camera, climbing, containers, cheats, restored content"><br><sub>Game</sub></td>
+  </tr>
+</table>
 
 ## Saves
 
@@ -143,7 +150,7 @@ The few things the original's format has no room for go in a small `.ou8` file b
 
 ## Restored content
 
-<p align="center"><img src="docs/screenshots/restored.png" width="640" alt="The settings panel's Game tab with Restored content turned on"></p>
+<p align="center"><img src="docs/screenshots/settings-game.png" width="640" alt="The settings panel's Game tab with Restored content turned on"></p>
 
 Ultima VIII shipped in a hurry, and its data files hold pieces that were written, drawn and
 scripted but never connected: lines nobody ever gets to hear, a key that is never handed out,
