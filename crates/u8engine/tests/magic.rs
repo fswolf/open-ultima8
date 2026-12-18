@@ -17,6 +17,37 @@ fn sorcery(g: &mut Game, frame: u32, spell: u16) -> u16 {
     found.expect("the focus")
 }
 
+/// The kit's sorcery focus holding `spell`, whatever its frame.
+fn sorcery_with(g: &mut Game, spell: u16) -> u16 {
+    let bag = g.give_test_kit().expect("a bag");
+    let found = g
+        .world
+        .contents(bag)
+        .into_iter()
+        .find(|&o| g.world.get(o).is_some_and(|i| i.shape == 397 && i.quality >> 8 == spell));
+    found.expect("the focus")
+}
+
+/// Use `id` and play on for `secs`, pointing the target cursor at `at`. What was said.
+fn use_and_watch_target(g: &mut Game, id: u16, at: u16, secs: f32) -> Vec<String> {
+    let mut said = vec![];
+    g.trigger(id, event::USE);
+    for _ in 0..(secs * 30.0) as usize {
+        g.update(1.0 / 30.0, &Input::default());
+        for e in g.take_events() {
+            match e {
+                UiEvent::Bark { pid, text, .. } => {
+                    said.push(text);
+                    g.vm().unwrap().finish(pid, 0)
+                }
+                UiEvent::Target { pid } => g.vm().unwrap().finish(pid, at as u32),
+                _ => {}
+            }
+        }
+    }
+    said
+}
+
 /// Use `id` and play on for `secs`, answering questions with the first choice and pointing the
 /// target cursor at the Avatar. What was said.
 fn use_and_watch(g: &mut Game, id: u16, secs: f32) -> Vec<String> {
@@ -92,8 +123,34 @@ fn the_kit_goes_everywhere_the_recall_does() {
     }
 }
 
-/// Grant Peace (ScummVM's GrantPeaceProcess): cast at one of the undead, every undead nearby is
-/// struck with its hit points, with lightning and thunder; the living are left alone.
+/// Extinguish puts a lit candle out: its script destroys the candle, then makes the unlit one
+/// from the frame it had (FIRESPEL), which the destroyed candle still answers with.
+#[test]
+#[ignore]
+fn extinguish_puts_candles_out() {
+    for (shape, lit, out) in [(454, 1, 0), (452, 2, 0), (453, 6, 4), (454, 9, 8), (454, 15, 12)] {
+        let Some(mut g) = saved(10) else { return };
+        g.update(1.0 / 30.0, &Input::default());
+        let focus = sorcery_with(&mut g, 2);
+        let a = g.world.get(AVATAR).unwrap();
+        let spot = (a.x + 64, a.y, a.z);
+        let candle = u8data::map::Item { shape, frame: lit, x: spot.0, y: spot.1, z: spot.2, ..Default::default() };
+        let candle = g.world.add(&g.data, candle, true);
+        let said = use_and_watch_target(&mut g, focus, candle, 5.0);
+        let there: Vec<_> = g
+            .world
+            .objects()
+            .filter_map(|o| g.world.get(o))
+            .filter(|i| (i.x, i.y, i.z) == spot)
+            .map(|i| (i.shape, i.frame))
+            .collect();
+        assert!(g.world.get(candle).is_none() && there == [(shape, out)], "{shape}/{lit}: {there:?} {said:?}");
+    }
+}
+
+/// Grant Peace (GRANTPEA.C): cast at one of the undead, every one of its kind nearby is struck
+/// with its own hit points and thrown back, with lightning and thunder; other undead and the
+/// living are left alone.
 #[test]
 #[ignore]
 fn grant_peace_lays_the_undead_to_rest() {
@@ -115,9 +172,12 @@ fn grant_peace_lays_the_undead_to_rest() {
             g.hatch_monster(egg)
         })
     };
-    let (bones, ghoul, torax) = (hatch(&mut g, 119).unwrap(), hatch(&mut g, 142).unwrap(), hatch(&mut g, 120).unwrap());
+    let (bones, more) = (hatch(&mut g, 119).unwrap(), hatch(&mut g, 119).unwrap());
+    let (ghoul, torax) = (hatch(&mut g, 142).unwrap(), hatch(&mut g, 120).unwrap());
     let hp = |g: &Game, id| g.stats.get(id).unwrap().hp;
-    let (b0, gh0, t0) = (hp(&g, bones), hp(&g, ghoul), hp(&g, torax));
+    let (gh0, t0) = (hp(&g, ghoul), hp(&g, torax));
+    let at = |g: &Game, id| g.world.get(id).map(|it| (it.x, it.y));
+    let more0 = at(&g, more);
     g.take_events();
     assert_eq!(g.call_intrinsic(0xB8, &[]), 0);
     let (mut picked, mut lightning, mut thunder) = (false, false, false);
@@ -137,9 +197,13 @@ fn grant_peace_lays_the_undead_to_rest() {
         lightning |= fade.matrix() != fade.settled();
     }
     assert!(picked, "the target cursor comes up");
-    assert!(g.stats.get(bones).unwrap().dead, "struck with its own hit points");
-    assert!(hp(&g, ghoul) <= (gh0 - b0).max(0) || g.stats.get(ghoul).unwrap().dead, "every undead near takes as much");
-    assert_eq!(hp(&g, torax), t0, "the living aren't touched");
+    assert!(
+        g.stats.get(bones).unwrap().dead && g.stats.get(more).unwrap().dead,
+        "its kind, each with its own hit points"
+    );
+    assert_ne!(at(&g, more), more0, "thrown back");
+    assert_eq!(hp(&g, ghoul), gh0, "other undead aren't touched");
+    assert_eq!(hp(&g, torax), t0, "nor the living");
     assert!(thunder && lightning);
 }
 

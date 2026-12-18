@@ -8,20 +8,23 @@ use std::path::{Path, PathBuf};
 /// The file in a pack naming whose voice it is.
 pub const SPEAKER: &str = "speaker.txt";
 
-/// Whose voice a pack is: an NPC by number (`7`), or anyone of a shape (`s97`), for people with
-/// no number, like Toran at the execution.
+/// Whose voice a pack is: an NPC by number (`7`), anyone of a shape (`s97`), for people with
+/// no number, like Toran at the execution, or one of a shape by its quality (`s623q4`), for those
+/// who share a shape and are told apart by it, like the Ancient Necromancers.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Who {
     Npc(u16),
     Shape(u16),
+    Quality(u16, u16),
 }
 
 impl std::str::FromStr for Who {
     type Err = std::num::ParseIntError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.strip_prefix(['s', 'S']) {
-            Some(n) => n.parse().map(Self::Shape),
-            None => s.parse().map(Self::Npc),
+        let Some(n) = s.strip_prefix(['s', 'S']) else { return s.parse().map(Self::Npc) };
+        match n.split_once(['q', 'Q']) {
+            Some((n, q)) => Ok(Self::Quality(n.parse()?, q.parse()?)),
+            None => n.parse().map(Self::Shape),
         }
     }
 }
@@ -166,10 +169,10 @@ mod tests {
         let pack = Pack::open(&p).unwrap();
         assert_eq!(pack.speaker(), Some((Who::Npc(2), "devon".into())));
         assert_eq!(
-            ["s97".parse(), "S97".parse(), "97".parse()],
-            [Ok(Who::Shape(97)), Ok(Who::Shape(97)), Ok(Who::Npc(97))]
+            ["s97".parse(), "S97".parse(), "97".parse(), "s623q4".parse()],
+            [Ok(Who::Shape(97)), Ok(Who::Shape(97)), Ok(Who::Npc(97)), Ok(Who::Quality(623, 4))]
         );
-        assert!("sx".parse::<Who>().is_err() && "".parse::<Who>().is_err());
+        assert!(["sx", "", "s623q", "sq4", "97q4"].iter().all(|s| s.parse::<Who>().is_err()));
         assert_eq!(pack.read("892362dd056bbf55.mp3"), Some(clip.clone()));
         assert!(pack.read("nothing.mp3").is_none());
         // Deflated, under a folder: built by hand as zip tools lay it out.

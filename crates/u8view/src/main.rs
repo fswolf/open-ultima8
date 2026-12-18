@@ -225,6 +225,8 @@ struct App {
     /// Where on it the pointer was when pressed (game pixels from its origin): carried so.
     grab: (f64, f64),
     item_drag: Option<ObjId>,
+    /// The drag began on something the Avatar can't pick up.
+    refused: bool,
     /// While dragging, where it would go (its outline there) and the pointer saying it'd be
     /// thrown or won't go (see `drag_preview`).
     drag_ghost: Option<controls::Ghost>,
@@ -375,6 +377,7 @@ impl App {
             press_item: None,
             grab: (0.0, 0.0),
             item_drag: None,
+            refused: false,
             drag_ghost: None,
             drag_cursor: None,
             settings: settings::Settings::default(),
@@ -455,6 +458,17 @@ impl App {
     /// A question or a page is open: the player must deal with it first.
     fn ui_blocking(&self) -> bool {
         self.ui.as_ref().is_some_and(|u| u.blocking())
+    }
+
+    /// The original stops the game while a book, scroll or grave is open (BOOK.C, GRAVE.C), while
+    /// something is dragged, or refused, till the button is let go (WORLD.C), and while Grant
+    /// Peace's target is picked (GRANTPEA.C): each holds the game in a loop of its own
+    /// (DISPATCH.C). Other spells' picks don't.
+    fn game_waits(&self) -> bool {
+        self.ui.as_ref().is_some_and(|u| u.reading())
+            || self.item_drag.is_some()
+            || (self.dragging && self.refused)
+            || (self.targeting.is_some() && self.game.picking_peace())
     }
 }
 

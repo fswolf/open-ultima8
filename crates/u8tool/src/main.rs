@@ -76,7 +76,7 @@ fn voicepack(voice: &str, out: &str) -> Result<()> {
     let list = std::fs::read_to_string(voice.join("speakers.txt")).context("reading speakers.txt")?;
     std::fs::create_dir_all(out)?;
     for line in list.lines().filter(|l| !l.trim().is_empty()) {
-        let what = "a speakers.txt line: <npc number, or s and a shape> <name>";
+        let what = "a speakers.txt line: <npc number, s and a shape, or s, shape, q, quality> <name>";
         let (who, name) = line.trim().split_once(char::is_whitespace).context(what)?;
         who.parse::<u8data::voicepack::Who>().context(what)?;
         let name = name.trim();

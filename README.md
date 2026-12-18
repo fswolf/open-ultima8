@@ -188,7 +188,8 @@ those people would never speak again.
 Spoken lines for characters who only ever had text, in English, made with ElevenLabs:
 **Devon, Queen Mordea, Salkind, Darion, Bentic, Mythran, Beren, Jenna, Tarna, Rhian, Shaana,
 Toran, Vividos, Orlok, Korick, Kilandra, Xavier, Aramina, Stellos, Cyrrus, Torwin, Corinth,
-Gwillim, Malchir, Vardion, Bane, Gorgrond and Arcadion**, every line they have.
+Gwillim, Malchir, Vardion, Bane, Gorgrond, Arcadion, Lothian and the six Ancient Necromancers**,
+every line they have.
 
 - **Installing:** download `open-ultima8-voice-pack.zip` from the
   [latest release](../../releases/latest) (or itch.io) and unzip it next to the program (on
@@ -199,9 +200,10 @@ Gwillim, Malchir, Vardion, Bane, Gorgrond and Arcadion**, every line they have.
   on with its own words. Lines that say your name are spoken without it. Settings → Sound →
   **Voices** turns them off.
 - **Making one:** each character is one `.voice` file, an ordinary zip: `speaker.txt` (the NPC's
-  number and a name, `7 mordea`, or `s` and a shape for someone with no number, `s97 toran`) and an
-  MP3 per line, named by a hash of the line. `u8tool voicepack <folder> <out>` builds them from a
-  folder of clips per speaker; see [`voice-packs`](voice-packs).
+  number and a name, `7 mordea`; `s` and a shape for someone with no number, `s97 toran`; or a
+  shape and its quality for people who share a shape, `s623q4`) and an MP3 per line, named by a
+  hash of the line. `u8tool voicepack <folder> <out>` builds them from a folder of clips per
+  speaker; see [`voice-packs`](voice-packs).
 
 ## Orchestral soundtrack
 

@@ -441,6 +441,12 @@ impl World {
     pub fn get(&self, id: ObjId) -> Option<Item> {
         self.index(id).map(|i| self.entries[i].it)
     }
+    /// What `id` was, destroyed or not: the original keeps a destroyed item's shape, frame and
+    /// the rest in its slot until the slot is used again (ITEMCACH.C destroy), and scripts read
+    /// them afterwards (Extinguish destroys a candle, then makes the unlit one from its frame).
+    pub fn remains(&self, id: ObjId) -> Option<Item> {
+        self.by_id.get(&id).map(|&i| self.entries[i].it)
+    }
     /// The Avatar, if on this map.
     pub fn avatar(&self) -> Option<ObjId> {
         self.index(AVATAR).map(|_| AVATAR)

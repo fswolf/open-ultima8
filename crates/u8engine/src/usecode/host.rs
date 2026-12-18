@@ -7,6 +7,10 @@ use u8data::{map::Item, GameData};
 
 pub trait Host {
     fn item(&self, id: ObjId) -> Option<Item>;
+    /// `id` as it was, even once destroyed (World::remains).
+    fn remains(&self, id: ObjId) -> Option<Item> {
+        self.item(id)
+    }
     fn set_item(&mut self, id: ObjId, it: Item);
     fn destroy(&mut self, id: ObjId);
     /// Add a new item (placed on the map if `on_map`); returns its id.
@@ -230,6 +234,9 @@ impl WorldHost<'_> {
 }
 
 impl Host for WorldHost<'_> {
+    fn remains(&self, id: ObjId) -> Option<Item> {
+        self.item(id).or_else(|| self.world.remains(id))
+    }
     fn item(&self, id: ObjId) -> Option<Item> {
         self.world.get(id).or_else(|| match self.elsewhere(id) {
             Some(m) => self.others.as_ref()?.get(&m)?.get(id),

@@ -174,7 +174,7 @@ impl App {
                 self.press = Some(self.mouse);
                 self.press_item = self.item_under_mouse().filter(|_| !self.game.in_stasis());
                 self.grab = self.press_item.and_then(|id| self.grab_at(id)).unwrap_or_default();
-                self.dragging = false;
+                (self.dragging, self.refused) = (false, false);
             }
             return;
         }
@@ -591,7 +591,10 @@ impl App {
                 if let Some(id) = self.press_item.take() {
                     match self.game.can_pick_up(id) {
                         Ok(()) => self.item_drag = Some(id),
-                        Err(why) => self.notice(why),
+                        Err(why) => {
+                            self.refused = true;
+                            self.notice(why)
+                        }
                     }
                 }
             }
@@ -1093,6 +1096,48 @@ mod tests {
         a.command(Command::Keyring);
         tick(&mut a, 10);
         assert!(a.targeting.is_some(), "the keyring's asking what to open");
+    }
+
+    /// The game waits as the original's does: while a book is open, while something is carried
+    /// or refused, and while Grant Peace waits for its pick; not while another pick is asked for.
+    #[test]
+    #[ignore]
+    fn the_game_waits_for_pages_drags_and_grant_peace() {
+        let Some(dir) = std::env::var("U8_DATA").ok().map(std::path::PathBuf::from) else { return };
+        let mut a = App::new(Game::open(&dir, Some(10), None).unwrap(), &dir);
+        tick(&mut a, 5);
+        assert!(!a.game_waits());
+        let pack = a.game.backpack().expect("a backpack");
+        let book = u8data::map::Item { shape: 613, ..Default::default() };
+        let book = a.game.world.add_inside(&a.game.data, book, pack);
+        a.game.trigger(book, u8engine::usecode::event::USE);
+        tick(&mut a, 10);
+        assert!(a.ui.as_ref().is_some_and(|u| u.reading()) && a.game_waits(), "a book open");
+        let vm = a.game.scripts.as_mut().map(|s| &mut s.vm).unwrap();
+        a.ui.as_mut().unwrap().close(vm, false);
+        assert!(!a.game_waits(), "put away");
+        a.item_drag = Some(book);
+        assert!(a.game_waits(), "carried");
+        a.item_drag = None;
+        (a.dragging, a.refused) = (true, true);
+        assert!(a.game_waits(), "refused, the button still down");
+        (a.dragging, a.refused) = (false, false);
+        let ring = u8data::map::Item { shape: 79, ..Default::default() };
+        a.game.world.add_inside(&a.game.data, ring, pack);
+        a.command(Command::Keyring);
+        tick(&mut a, 10);
+        assert!(a.targeting.is_some() && !a.game_waits(), "the keyring's pick: the game goes on");
+        a.end_targeting(0);
+        a.game.call_intrinsic(0xB8, &[]);
+        for _ in 0..90 {
+            tick(&mut a, 1);
+            if a.targeting.is_some() {
+                break;
+            }
+        }
+        assert!(a.targeting.is_some() && a.game_waits(), "Grant Peace's pick");
+        a.end_targeting(0);
+        assert!(!a.game_waits(), "picked");
     }
 
     /// The targeting pointer reaches only what the original's 320x200 screen round the Avatar

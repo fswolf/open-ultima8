@@ -20,8 +20,8 @@ impl App {
                 self.end_roll();
             }
         }
-        if self.menu_open() {
-            // The game waits while a menu is open.
+        if self.menu_open() || self.game_waits() {
+            // The game waits while a menu is open, and as the original's does (game_waits).
             self.last_update = Some(now);
             (self.moving, self.scripting) = (false, false);
             if let Some(ui) = &mut self.ui {
@@ -262,13 +262,13 @@ impl App {
                 if *item == ui::GUARDIAN {
                     return a.speak(ui::GUARDIAN as u32, text, 0);
                 }
-                let shape = self.game.world.get(*item).map_or(0, |it| it.shape);
+                let (shape, quality) = self.game.world.get(*item).map_or((0, 0), |it| (it.shape, it.quality));
                 if !self.game.world.same_floor(AVATAR, *item) {
                     return None; // (not heard from another storey)
                 }
                 // A voice pack's clip for the speaker, if it has one; else the game's own lines.
                 let name = self.game.scripts.as_ref().map_or("", |s| s.vm.avatar_name.as_str());
-                if let Some(mp3) = a.voices_on.then(|| self.voices.clip(*item, shape, text, name)).flatten() {
+                if let Some(mp3) = a.voices_on.then(|| self.voices.clip(*item, shape, quality, text, name)).flatten() {
                     return a.speak_clip(mp3, *item);
                 }
                 return a.speak(shape, text, *item);

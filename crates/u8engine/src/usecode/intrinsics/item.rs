@@ -6,8 +6,9 @@ use crate::usecode::{vm::Request, Pop};
 use crate::world::ObjId;
 use u8data::{map::Item, typeflag::family, usecode::event};
 
+/// A destroyed item still answers with what it was (World::remains).
 fn get(c: &Ctx, f: impl FnOnce(&Item) -> i32) -> u32 {
-    c.item().map_or(0, |i| f(&i) as u32)
+    c.host.remains(c.this()).map_or(0, |i| f(&i) as u32)
 }
 
 /// Positions are on the map: a thing in a container reports its outermost container's.

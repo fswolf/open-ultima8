@@ -75,12 +75,14 @@ impl Voices {
         !self.speakers.is_empty()
     }
 
-    /// The clip (MP3) for `item` (of `shape`) saying `text`, if their pack has one (theirs as an
-    /// NPC, else their shape's): the line as it is, else, if the Avatar's name (`name`) is in it,
-    /// the line with `{name}` there. (Not the name first: a short one is in other words too.)
-    pub fn clip(&self, item: ObjId, shape: u32, text: &str, name: &str) -> Option<Vec<u8>> {
-        let shape = u16::try_from(shape).ok().map(Who::Shape);
-        let clips = self.speakers.get(&Who::Npc(item)).or_else(|| self.speakers.get(&shape?))?;
+    /// The clip (MP3) for `item` (of `shape` and `quality`) saying `text`, if their pack has one
+    /// (theirs as an NPC, else their shape and quality's, else their shape's): the line as it is,
+    /// else, if the Avatar's name (`name`) is in it, the line with `{name}` there. (Not the name
+    /// first: a short one is in other words too.)
+    pub fn clip(&self, item: ObjId, shape: u32, quality: u16, text: &str, name: &str) -> Option<Vec<u8>> {
+        let shape = u16::try_from(shape).ok();
+        let whos = [Some(Who::Npc(item)), shape.map(|s| Who::Quality(s, quality)), shape.map(Who::Shape)];
+        let clips = whos.iter().flatten().find_map(|w| self.speakers.get(w))?;
         let named = (!name.is_empty() && text.contains(name)).then(|| key(&text.replace(name, "{name}")));
         [Some(key(text)), named].into_iter().flatten().find_map(|k| clips.get(&k))
     }
@@ -109,22 +111,26 @@ mod tests {
         for line in ["Hello there.", "Farewell, friend {name}, and good luck."] {
             std::fs::write(dir.join("devon").join(key(line) + ".mp3"), b"").unwrap();
         }
-        std::fs::write(dir.join("speakers.txt"), "2 devon\ns97 toran\n").unwrap();
+        std::fs::write(dir.join("speakers.txt"), "2 devon\ns97 toran\ns623q4 nec4\n").unwrap();
         std::fs::create_dir_all(dir.join("toran")).unwrap();
         std::fs::write(dir.join("toran").join(key("With honor.") + ".mp3"), b"").unwrap();
+        std::fs::create_dir_all(dir.join("nec4")).unwrap();
+        std::fs::write(dir.join("nec4").join(key("Meat.") + ".mp3"), b"").unwrap();
         // Mordea's as a pack, beside the folders.
         let line = |t: &str| (key(t) + ".mp3", t.as_bytes().to_vec());
         let files = [(u8data::voicepack::SPEAKER.into(), b"7 mordea".to_vec()), line("Too much salt!")];
         u8data::voicepack::write(&dir.join("mordea.voice"), &files).unwrap();
         let mut v = Voices::default();
         v.read(&dir);
-        assert!(v.clip(2, 0, "Hello there. ", "he").is_some(), "the line's own clip, \"he\" in it or not");
-        assert!(v.clip(2, 0, "Farewell, friend Al, and good luck.", "Al").is_some(), "the name as {{name}}");
-        assert_eq!(v.clip(7, 0, "Too much salt!", "Al").as_deref(), Some(&b"Too much salt!"[..]), "from her pack");
-        assert!(v.clip(7, 0, "Hello there.", "Al").is_none(), "nobody else's");
-        assert!(v.clip(12, 0, "Hello there.", "Al").is_none(), "nor someone with no voice");
-        assert!(v.clip(1234, 97, "With honor.", "Al").is_some(), "by shape, for one with no number");
-        assert!(v.clip(1234, 96, "With honor.", "Al").is_none(), "not another shape");
+        assert!(v.clip(2, 0, 0, "Hello there. ", "he").is_some(), "the line's own clip, \"he\" in it or not");
+        assert!(v.clip(2, 0, 0, "Farewell, friend Al, and good luck.", "Al").is_some(), "the name as {{name}}");
+        assert_eq!(v.clip(7, 0, 0, "Too much salt!", "Al").as_deref(), Some(&b"Too much salt!"[..]), "from her pack");
+        assert!(v.clip(7, 0, 0, "Hello there.", "Al").is_none(), "nobody else's");
+        assert!(v.clip(12, 0, 0, "Hello there.", "Al").is_none(), "nor someone with no voice");
+        assert!(v.clip(1234, 97, 0, "With honor.", "Al").is_some(), "by shape, for one with no number");
+        assert!(v.clip(1234, 96, 0, "With honor.", "Al").is_none(), "not another shape");
+        assert!(v.clip(1234, 623, 4, "Meat.", "Al").is_some(), "by shape and quality");
+        assert!(v.clip(1234, 623, 3, "Meat.", "Al").is_none(), "not another quality");
         assert!(v.any() && !Voices::default().any(), "a pack found, and none");
         std::fs::remove_dir_all(dir).ok();
     }
