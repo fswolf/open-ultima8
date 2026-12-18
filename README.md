@@ -52,7 +52,8 @@ it look and handle as if it were made this decade.
   game can play Dustin Naegel's orchestral re-arrangement of its soundtrack. See
   [Voice packs](#voice-packs) and [Orchestral soundtrack](#orchestral-soundtrack).
 - **Enhanced lighting (optional).** Nights get darker and fires, candles, lava and lamps glow,
-  flames flickering; off by default, with its strength in Settings → Graphics.
+  flames flickering; off by default, with its strength in Settings → Graphics. See
+  [Optional enhanced lighting](#optional-enhanced-lighting).
 - **Quieter.** Fireplaces, wind, drips and other background sounds well below other effects,
   with their own level in the settings; footsteps can be turned off.
 - **Lost content, if you want it.** An option (off by default) puts back pieces the original has
@@ -147,6 +148,19 @@ Saves use the original's format in the game's own `SAVEGAME` folder, so they loa
 and the diary is the original's: **Read Diary** loads, **Write Diary** saves, F7 and F8 quick
 save and load. The first time a save made by the original is overwritten, a `.bak` copy is kept.
 The few things the original's format has no room for go in a small `.ou8` file beside the save.
+
+## Optional enhanced lighting
+
+Not in the original: turned on in Settings → Graphics (off by default), with a slider for how
+strong it is. Nights darken by the game's clock, and street lamps, candles, fires and lava light
+what's round them, the flames flickering. It works with every upscaler.
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/screenshots/lighting-street.png" alt="A Tenebrae street at night: the cobbles dark, a street lamp casting pools of light on the grass"><br><sub>A street lamp at night</sub></td>
+    <td width="50%" align="center"><img src="docs/screenshots/lighting-house.png" alt="A house at night: candles light the room's floor and walls warmly, the street outside dark"><br><sub>Candlelight indoors</sub></td>
+  </tr>
+</table>
 
 ## Restored content
 
