@@ -53,7 +53,7 @@ it look and handle as if it were made this decade.
   [Voice packs](#voice-packs) and [Orchestral soundtrack](#orchestral-soundtrack).
 - **Enhanced lighting (optional).** Nights get darker and fires, candles, lava and lamps glow,
   flames flickering; off by default, with its strength in Settings → Graphics. See
-  [Optional enhanced lighting](#optional-enhanced-lighting).
+  [Enhanced lighting](#enhanced-lighting).
 - **Quieter.** Fireplaces, wind, drips and other background sounds well below other effects,
   with their own level in the settings; footsteps can be turned off.
 - **Lost content, if you want it.** An option (off by default) puts back pieces the original has
@@ -149,7 +149,7 @@ and the diary is the original's: **Read Diary** loads, **Write Diary** saves, F7
 save and load. The first time a save made by the original is overwritten, a `.bak` copy is kept.
 The few things the original's format has no room for go in a small `.ou8` file beside the save.
 
-## Optional enhanced lighting
+## Enhanced lighting
 
 Not in the original: turned on in Settings → Graphics (off by default), with a slider for how
 strong it is. Nights darken by the game's clock, and street lamps, candles, fires and lava light
