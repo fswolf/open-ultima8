@@ -100,21 +100,21 @@ pub fn teleport(c: &mut Ctx) -> u32 {
     0
 }
 
-/// pathfindToItem(item, steps): walk up to it; returns a process that ends on arrival. (The
-/// number caps only a test run of the original's pathfinder, PATHFIND.C: a real walk has none.)
+/// pathfindToItem(item, steps): walk up to it; returns a process that ends on arrival, or
+/// fails once `steps` steps are taken without (PATHFIND.C counts a real walk's steps too).
 pub fn pathfind_to_item(c: &mut Ctx) -> u32 {
-    let (actor, id) = (c.this(), c.arg2(4));
+    let (actor, id, steps) = (c.this(), c.arg2(4), c.arg2(6) as u32);
     let Some(t) = c.item_arg(4) else { return 0 };
     let pid = c.vm.spawn_external(actor, crate::usecode::vm::PATHFINDER);
-    c.vm.requests.push(Request::Walk { pid, actor, to: (t.x, t.y, t.z), target: Some(id) });
+    c.vm.requests.push(Request::Walk { pid, actor, to: (t.x, t.y, t.z), target: Some(id), steps });
     pid as u32
 }
 
-/// pathfindToPoint(x, y, z, steps): walk there; returns a process that ends on arrival.
+/// pathfindToPoint(x, y, z, steps): walk there, as pathfindToItem.
 pub fn pathfind_to_point(c: &mut Ctx) -> u32 {
     let (actor, to) = (c.this(), (c.arg2(4) as i32, c.arg2(6) as i32, c.arg1(8) as i32));
     let pid = c.vm.spawn_external(actor, crate::usecode::vm::PATHFINDER);
-    c.vm.requests.push(Request::Walk { pid, actor, to, target: None });
+    c.vm.requests.push(Request::Walk { pid, actor, to, target: None, steps: c.arg2(10) as u32 });
     pid as u32
 }
 

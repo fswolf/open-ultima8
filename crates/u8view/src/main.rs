@@ -170,8 +170,8 @@ struct App {
     right: bool,
     /// The left press was half of a both-buttons jump, not a click.
     left_jumped: bool,
-    /// The right press was half of one: it doesn't walk till let go (WORLD.C: a both-buttons
-    /// press never starts the walk).
+    /// The right press was half of one, or the second of a double click: it doesn't walk till
+    /// let go (WORLD.C: neither starts the walk).
     right_jumped: bool,
     /// Alt-H: left-handed mouse.
     swapped: bool,

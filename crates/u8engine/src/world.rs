@@ -522,6 +522,17 @@ impl World {
         let at = self.fast_at.or_else(|| self.get(AVATAR).map(|a| (a.x, a.y)));
         at.is_some_and(|at| crate::fast_area::holds(self.fast_reach, at, x, y))
     }
+    /// Would `id`'s footprint, its far corner at (`x`, `y`), lie wholly in the fast area (the
+    /// part of the map loaded)? The original refuses any move that starts or ends with a corner
+    /// outside it (MOTRAK.C isClear). With no Avatar on the map, all of it counts.
+    pub fn loaded_at(&self, id: ObjId, (x, y): (i32, i32)) -> bool {
+        if self.fast_at.is_none() && self.get(AVATAR).is_none() {
+            return true;
+        }
+        let Some(e) = self.index(id).map(|i| &self.entries[i]) else { return false };
+        let (w, d) = (e.it.x - e.x0 - 1, e.it.y - e.y0 - 1);
+        [(x - w, y - d), (x, y - d), (x - w, y), (x, y)].into_iter().all(|(cx, cy)| self.in_fast_area(cx, cy))
+    }
     pub fn set_fast(&mut self, id: ObjId, on: bool) {
         if let Some(i) = self.index(id) {
             self.entries[i].fast = on;

@@ -94,10 +94,10 @@ impl Game {
         let mut done = vec![];
         for r in asked {
             match r {
-                Request::Walk { pid, actor, to, target } => {
+                Request::Walk { pid, actor, to, target, steps } => {
                     self.stop_loitering(actor);
                     self.walks.retain(|w| w.actor != actor); // new orders replace old ones
-                    self.walks.push(Walk::to(&self.data, &self.world, pid, actor, to, target));
+                    self.walks.push(Walk::to(&self.data, &self.world, pid, actor, to, target).capped(steps));
                 }
                 Request::Loiter(id) => self.start_loitering(id),
                 Request::CameraFollow(id) => done.extend(self.camera.set_center_on(&self.world, id)),
@@ -108,7 +108,7 @@ impl Game {
                 Request::GrantPeace => self.cast_grant_peace(),
                 Request::Fireball { kind, variety, at } => self.tonys_ball(kind, variety, at),
                 Request::Moved(id) => self.note_footing(id),
-                Request::Hatch(egg) => _ = self.hatch_monster(egg),
+                Request::Hatch(egg) => _ = self.hatch_by_chance(egg),
                 Request::Grow(stat, n) => self.grow(stat, n),
                 Request::Feed(food) => self.feed(food),
                 Request::SetHour(h) => {

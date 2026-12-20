@@ -1,8 +1,8 @@
-//! Walking somewhere. Scripts' walks (`pathfindToItem`, `pathfindToPoint`) and fighters closing in
-//! on their quarry go as the original's pathfinder does (PATHFIND.C, [`Dos`]): a step at a time,
-//! the way to the goal or the next way round, following a wall once turned aside. Loitering
-//! still plans a route with [`path::find`] and takes it one doAnim at a time, as ScummVM's
-//! PathfinderProcess.
+//! Walking somewhere. Scripts' walks (`pathfindToItem`, `pathfindToPoint`), fighters closing in
+//! on their quarry and loitering go as the original's pathfinder does (PATHFIND.C, [`Dos`]): a
+//! step at a time, the way to the goal or the next way round, following a wall once turned
+//! aside, giving up after the steps it was given. [`Walk::new`] instead plans a route with
+//! [`path::find`] and takes it one doAnim at a time, as ScummVM's PathfinderProcess.
 //! Either way the animation moves the walker, and whoever waits is told whether it got there.
 use crate::avatar::anim_frame;
 use crate::path::{self, Step};
@@ -50,7 +50,8 @@ struct Dos {
     left: bool,
     /// The step that gets there is under way.
     arrived: bool,
-    /// Steps taken, and at most how many (a fighter's walk at its quarry: 12; none for a script's).
+    /// Steps taken, and at most how many (as many as a script asks; a fighter's walk at its
+    /// quarry and a loiter: 12; none for the cheat panel's sending).
     steps: u32,
     max: Option<u32>,
 }

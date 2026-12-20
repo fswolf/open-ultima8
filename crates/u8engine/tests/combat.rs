@@ -284,6 +284,16 @@ fn monster_eggs_hatch_into_free_npc_slots() {
     skip_opening(&mut g);
     // Into the range of a MONEGG usecode egg (id 1) on the shore: its monster eggs hatch a child
     // and a torax into the first free NPC slots (62 on, as the original's free list has them).
+    // (Made sure to: each egg hatches by its chance, tests/wander.rs.)
+    let monster_egg = |g: &Game, id| {
+        let it = g.world.get(id).unwrap();
+        g.data.typeflags.get(it.shape).family == u8data::typeflag::family::MONSTEREGG
+    };
+    for id in g.world.objects().filter(|&id| monster_egg(&g, id)).collect::<Vec<_>>() {
+        let mut e = g.world.get(id).unwrap();
+        e.quality |= 7 << 11;
+        g.world.set(&g.data, id, e);
+    }
     place(&mut g, (14207, 2783, 48));
     tick(&mut g, 1.0);
     let hatched: Vec<u16> =

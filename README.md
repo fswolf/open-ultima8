@@ -214,8 +214,9 @@ every line they have.
   on with its own words. Lines that say your name are spoken without it. Settings → Sound →
   **Voices** turns them off.
 - **Making one:** each character is one `.voice` file, an ordinary zip: `speaker.txt` (the NPC's
-  number and a name, `7 mordea`; `s` and a shape for someone with no number, `s97 toran`; or a
-  shape and its quality for people who share a shape, `s623q4`) and an MP3 per line, named by a
+  number and a name, `7 mordea`; `s` and a shape for someone with no number, `s97 toran`; a
+  shape and its quality for people who share a shape, `s623q4`; several with commas for one
+  person who appears as different things, `s754,s572 lothian`) and an MP3 per line, named by a
   hash of the line. `u8tool voicepack <folder> <out>` builds them from a folder of clips per
   speaker; see [`voice-packs`](voice-packs).
 

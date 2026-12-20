@@ -147,7 +147,7 @@ fn pathfind_to_point_walks_there() {
     let Some(mut g) = game(40) else { return };
     let av = g.world.get(AVATAR).unwrap();
     let to = (av.x + 128, av.y, av.z);
-    let pid = call(&mut g, 0xA1, "Actor::pathfindToPoint", &args(AVATAR, &[to.0 as u16, to.1 as u16, to.2 as u16, 0]));
+    let pid = call(&mut g, 0xA1, "Actor::pathfindToPoint", &args(AVATAR, &[to.0 as u16, to.1 as u16, to.2 as u16, 12]));
     assert_ne!(pid, 0);
     for _ in 0..30 * 10 {
         g.update(1.0 / 30.0, &Input::default());

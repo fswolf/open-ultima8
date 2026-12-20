@@ -1,7 +1,7 @@
 //! Monsters from eggs. A monster egg (family 7) holds a creature's shape in its quality (low 11
-//! bits; the top 5 a chance, which nothing reads) and an id and activity in its map byte (id
-//! above bit 3, activity below). Scripts hatch them: a usecode egg (MONEGG) or a fast-area
-//! marker (MONFAST) runs over the monster eggs about and calls `hatch` on those with its id.
+//! bits; the top 5 its chance of hatching) and an id and activity in its map byte (id above
+//! bit 3, activity below). Scripts hatch them: a usecode egg (MONEGG) or a fast-area marker
+//! (MONFAST) runs over the monster eggs about and calls `hatch` on those with its id.
 //!
 //! A hatched creature takes a free NPC slot, the way the original's saves show: numbers are
 //! handed out lowest first, and a creature is put away again (into the void, marked ETHEREAL,
@@ -15,8 +15,10 @@ use u8data::{anim::action, map::Item};
 
 /// Put away: in the void, and marked so in saves.
 const PARKED: u16 = item_flag::ETHEREAL | item_flag::FAST_ONLY;
-/// Monster egg quality: the creature's shape.
+/// Monster egg quality: the creature's shape; above it, which of these chances in a hundred it
+/// has of hatching each time (MONEGG.C).
 const SHAPE_MASK: u16 = 0x7FF;
+const HATCH_CHANCE: [u32; 8] = [5, 10, 20, 35, 50, 65, 80, 100];
 /// How far round a ghost its skulls are counted (ANIMCALL.C).
 const SKULL_COUNT: i32 = 1536;
 
@@ -33,6 +35,12 @@ fn parked(it: &Item) -> bool {
 }
 
 impl Game {
+    /// A script hatching monster egg `e`: by its chance, as [`hatch_monster`](Self::hatch_monster).
+    pub fn hatch_by_chance(&mut self, e: Item) -> Option<ObjId> {
+        let chance = HATCH_CHANCE.get((e.quality >> 11) as usize).copied().unwrap_or(100);
+        (self.world.roll(100) < chance).then(|| self.hatch_monster(e)).flatten()
+    }
+
     /// Hatch monster egg `e`: its creature appears there, if there's room and a free slot.
     pub fn hatch_monster(&mut self, e: Item) -> Option<ObjId> {
         let shape = (e.quality & SHAPE_MASK) as u32;
@@ -204,10 +212,13 @@ impl Game {
     }
 }
 
-/// Loitering (activity 0): wander to a spot up to this many 32-unit steps away, then pause
-/// 4–7 seconds (ScummVM's LoiterProcess).
-const LOITER_STEPS: i32 = 10;
-const LOITER_PAUSE: (u32, u32) = (4 * 30, 7 * 30);
+/// Loitering (activity 0, LOITER.C): walk by the scripts' walker at a spot up to this far off
+/// each way from where he stands, for at most [`LOITER_STEPS`] steps (no route planned: a door
+/// is only gone through if the way or a wall leads him there). After each walk, got there or
+/// not, half the time he waits 4 to 7 whole seconds; else he makes an idle move of his kind
+/// twice, if he has one, and walks on.
+const LOITER_REACH: u32 = 320;
+const LOITER_STEPS: u32 = 12;
 
 /// Someone loitering: the walk under way, or ticks till the next; and its process (LOITER.C's
 /// is an activity, 0x205, so a script killing that one stops it: a talk's enterConvo).
@@ -236,6 +247,19 @@ impl Game {
         }
     }
 
+    /// After a loiter's walk: ticks to wait, or 0 with an idle move (one of the two his kind
+    /// has, by chance if both) queued twice.
+    fn between_walks(&mut self, id: ObjId, shape: u32) -> u32 {
+        let has = |a| self.data.anims.get(shape, a).is_some();
+        let (one, two) = (has(action::IDLE_1), has(action::IDLE_2));
+        if self.world.roll(2) == 0 || !(one || two) {
+            return (4 + self.world.roll(4)) * 30;
+        }
+        let idle = if (one && self.world.roll(2) == 0) || !two { action::IDLE_1 } else { action::IDLE_2 };
+        (0..2).for_each(|_| self.world.queue(id, idle, 8, 0));
+        0
+    }
+
     /// One tick of everyone loitering in the fast area.
     pub(crate) fn loiter(&mut self) {
         let ids: Vec<ObjId> = self.loiters.keys().copied().collect();
@@ -254,14 +278,15 @@ impl Game {
             if let Some(w) = &mut l.walk {
                 if w.step(&self.data, &mut self.world).is_some() {
                     l.walk = None;
-                    l.wait = LOITER_PAUSE.0 + self.world.roll(LOITER_PAUSE.1 - LOITER_PAUSE.0 + 1);
+                    l.wait = self.between_walks(id, it.shape);
                 }
             } else if l.wait > 0 {
                 l.wait -= 1;
             } else {
-                let mut off = || (self.world.roll(2 * LOITER_STEPS as u32 + 1) as i32 - LOITER_STEPS) * 32;
+                let mut off = || self.world.roll(2 * LOITER_REACH + 1) as i32 - LOITER_REACH as i32;
                 let to = (it.x + off(), it.y + off(), it.z);
-                l.walk = Some(crate::npc::Walk::new(0, id, to, 0));
+                let walk = crate::npc::Walk::to(&self.data, &self.world, 0, id, to, None).capped(LOITER_STEPS);
+                l.walk = Some(walk);
             }
             self.loiters.insert(id, l);
         }

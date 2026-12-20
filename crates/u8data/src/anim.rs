@@ -59,6 +59,9 @@ pub mod action {
     pub const FALL_BACKWARDS: usize = 44;
     pub const HANG: usize = 45;
     pub const CLIMB_UP: usize = 46;
+    /// Moves made standing about (loitering, between walks), for kinds that have them.
+    pub const IDLE_1: usize = 47;
+    pub const IDLE_2: usize = 48;
     pub const JUMP: usize = 17;
     /// The long leap walking on air (the Air Walk spell, Stratos's leap of faith).
     pub const AIRWALK_JUMP: usize = 18;

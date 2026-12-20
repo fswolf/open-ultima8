@@ -250,7 +250,8 @@ impl World {
 
     /// Where `id` would be after walking (`action`, facing `dir`) its next step — `steps`
     /// frames of it, 0 for all — each frame's move taken as walking takes it (up or down a
-    /// step); None if something's in the way (ScummVM's tryAnim before each step of a path).
+    /// step); None if something's in the way, or a move starts or ends partly out of the fast
+    /// area (ScummVM's tryAnim before each step of a path; MOTRAK.C isClear).
     pub fn walk_fits(
         &self,
         gd: &GameData,
@@ -265,7 +266,11 @@ impl World {
         let mut at = (it.x, it.y, it.z);
         let ks = self.frames_to_play(id, action, a.flags, frames.len());
         for k in ks.into_iter().take(if steps == 0 { usize::MAX } else { steps }) {
-            at = self.frame_step(id, at, &frames[k], dir, true)?;
+            let to = self.frame_step(id, at, &frames[k], dir, true)?;
+            if !self.loaded_at(id, (at.0, at.1)) || !self.loaded_at(id, (to.0, to.1)) {
+                return None;
+            }
+            at = to;
         }
         Some(at)
     }

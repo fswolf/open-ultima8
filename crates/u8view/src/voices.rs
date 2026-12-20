@@ -57,14 +57,14 @@ impl Voices {
             .collect();
         packs.sort();
         for pack in packs.iter().filter_map(|p| Pack::open(p).ok()) {
-            if let Some((who, _)) = pack.speaker() {
-                self.speakers.entry(who).or_insert(Clips::Pack(pack));
+            for who in pack.speaker().map(|s| s.0).unwrap_or_default() {
+                self.speakers.entry(who).or_insert_with(|| Clips::Pack(pack.clone()));
             }
         }
         for line in std::fs::read_to_string(dir.join("speakers.txt")).unwrap_or_default().lines() {
             if let Some((n, name)) = line.split_once(char::is_whitespace) {
-                if let Ok(who) = n.trim().parse() {
-                    self.speakers.entry(who).or_insert(Clips::Folder(dir.join(name.trim())));
+                for who in u8data::voicepack::whos(n).unwrap_or_default() {
+                    self.speakers.entry(who).or_insert_with(|| Clips::Folder(dir.join(name.trim())));
                 }
             }
         }
@@ -111,11 +111,13 @@ mod tests {
         for line in ["Hello there.", "Farewell, friend {name}, and good luck."] {
             std::fs::write(dir.join("devon").join(key(line) + ".mp3"), b"").unwrap();
         }
-        std::fs::write(dir.join("speakers.txt"), "2 devon\ns97 toran\ns623q4 nec4\n").unwrap();
+        std::fs::write(dir.join("speakers.txt"), "2 devon\ns97 toran\ns623q4 nec4\ns754,s572 loth\n").unwrap();
         std::fs::create_dir_all(dir.join("toran")).unwrap();
         std::fs::write(dir.join("toran").join(key("With honor.") + ".mp3"), b"").unwrap();
         std::fs::create_dir_all(dir.join("nec4")).unwrap();
         std::fs::write(dir.join("nec4").join(key("Meat.") + ".mp3"), b"").unwrap();
+        std::fs::create_dir_all(dir.join("loth")).unwrap();
+        std::fs::write(dir.join("loth").join(key("Take me!") + ".mp3"), b"").unwrap();
         // Mordea's as a pack, beside the folders.
         let line = |t: &str| (key(t) + ".mp3", t.as_bytes().to_vec());
         let files = [(u8data::voicepack::SPEAKER.into(), b"7 mordea".to_vec()), line("Too much salt!")];
@@ -131,6 +133,7 @@ mod tests {
         assert!(v.clip(1234, 96, 0, "With honor.", "Al").is_none(), "not another shape");
         assert!(v.clip(1234, 623, 4, "Meat.", "Al").is_some(), "by shape and quality");
         assert!(v.clip(1234, 623, 3, "Meat.", "Al").is_none(), "not another quality");
+        assert!([754, 572].iter().all(|&s| v.clip(1234, s, 0, "Take me!", "Al").is_some()), "one voice, two shapes");
         assert!(v.any() && !Voices::default().any(), "a pack found, and none");
         std::fs::remove_dir_all(dir).ok();
     }

@@ -543,13 +543,16 @@ impl App {
             if self.left {
                 self.both_buttons(true);
             } else if self.last_right.is_some_and(|t| now - t < DOUBLE_CLICK) {
-                // Double right click: on the Avatar, weapon out or away; elsewhere in combat, a kick.
+                // Double right click: on the Avatar, weapon out or away; elsewhere in combat, a kick
+                // (facing the pointer; else he turns to it). Held, it doesn't walk (WORLD.C: only
+                // a single press moves him), so the kick isn't taken for a step.
                 if on_avatar {
                     self.combat = true;
                 } else {
                     self.kick = true;
                 }
                 (self.last_right, self.step_until, self.right_wait) = (None, None, None);
+                self.right_jumped = true;
             } else {
                 let combat = self.game.in_combat();
                 let wait = if combat { DOUBLE_CLICK } else { CHORD };
@@ -975,6 +978,63 @@ mod tests {
         std::thread::sleep(DOUBLE_CLICK + Duration::from_millis(20));
         assert!(blocks(&mut a, 30), "held: a block, once a double click's time is past");
         a.left_button(false);
+    }
+
+    /// In combat, a double right click kicks the way the pointer is once he faces it; facing
+    /// another way it turns him there (WORLD.C): held, the second press isn't a step, so no kick
+    /// goes out the old way.
+    #[test]
+    #[ignore]
+    fn in_combat_a_double_right_click_kicks_towards_the_pointer() {
+        let Ok(dir) = std::env::var("U8_DATA").map(std::path::PathBuf::from) else { return };
+        let mut a = App::new(Game::open(&dir, Some(2), None).unwrap(), &dir);
+        (a.view.scale, a.view.zoom, a.view.zoom_to, a.view.mode) = (4, 4.0, 4.0, crate::view::Mode::Nearest);
+        look_at(&mut a, 0, 0);
+        a.windows.close_all();
+        let ((_, (w, h)), z) = (a.world_view(), a.view.zoom as f64);
+        a.mouse = (w as f64 * z * 0.7, h as f64 * z / 2.0);
+        let to = mouse::facing(a.pointer().unwrap().0);
+        a.game.update(1.0 / 30.0, &Input { combat: true, ..Default::default() });
+        tick(&mut a, 60);
+        let kick = |a: &mut App| {
+            a.right_button(true);
+            a.right_button(false);
+            a.right_button(true);
+            let k = (0..60).find_map(|_| {
+                a.update();
+                std::thread::sleep(Duration::from_millis(10));
+                let av = a.game.avatar.as_ref().unwrap();
+                (av.action() == u8data::anim::action::KICK).then_some(av.dir)
+            });
+            a.right_button(false);
+            k
+        };
+        // (One way round, straight behind, two ways round: the press before doesn't always
+        // turn him.)
+        for away in [1, 7, 4, 6] {
+            // (The last kick over and him settled: busy, the original doesn't turn him either.)
+            let mut settled = 0;
+            for _ in 0..300 {
+                let kicking = a.game.avatar.as_ref().unwrap().action() == u8data::anim::action::KICK;
+                settled = if kicking { 0 } else { settled + 1 };
+                if settled == 30 {
+                    break;
+                }
+                a.update();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            a.game.avatar.as_mut().unwrap().dir = (to + away) % 8;
+            std::thread::sleep(DOUBLE_CLICK);
+            let k = kick(&mut a);
+            assert!(k.is_none_or(|d| d == to), "{away} ways round: never the old way: {k:?}");
+            for _ in 0..60 {
+                a.update();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(a.game.avatar.as_ref().unwrap().dir, to, "{away} ways round: turned to the pointer");
+            std::thread::sleep(DOUBLE_CLICK);
+            assert_eq!(kick(&mut a), Some(to), "facing it, a kick that way");
+        }
     }
 
     /// In combat (the pointer red), a press with a question open goes to the question, and one

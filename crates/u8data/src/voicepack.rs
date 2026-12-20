@@ -1,5 +1,6 @@
 //! Voice packs: one `.voice` file per speaker, a plain zip (any zip tool opens or makes one). It
-//! holds `speaker.txt` (whose voice and a name: `7 mordea`, see Who) and an MP3 per line, named by
+//! holds `speaker.txt` (whose voice and a name: `7 mordea`, see Who; one person who is several
+//! things in the game lists them with commas, `s754,s572 lothian`) and an MP3 per line, named by
 //! the line it speaks (see the viewer's voices). Stored or deflated entries; no zip64.
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -30,6 +31,7 @@ impl std::str::FromStr for Who {
 }
 
 /// A pack's index: where each entry's data is.
+#[derive(Clone)]
 pub struct Pack {
     path: PathBuf,
     /// File name (folders in the zip left off) → (method, compressed size, local header offset).
@@ -105,12 +107,17 @@ impl Pack {
         }
     }
 
-    /// Whose voice, and the pack's name.
-    pub fn speaker(&self) -> Option<(Who, String)> {
+    /// Whose voice (see [`whos`]), and the pack's name.
+    pub fn speaker(&self) -> Option<(Vec<Who>, String)> {
         let text = String::from_utf8(self.read(SPEAKER)?).ok()?;
         let (n, name) = text.trim().split_once(char::is_whitespace)?;
-        Some((n.parse().ok()?, name.trim().to_string()))
+        Some((whos(n)?, name.trim().to_string()))
     }
+}
+
+/// Whose voice a speaker line gives: one [`Who`], or several with commas (`s754,s572`).
+pub fn whos(s: &str) -> Option<Vec<Who>> {
+    s.split(',').map(|w| w.trim().parse().ok()).collect()
 }
 
 /// Write a pack: `files` (name, contents) stored as they are (MP3s don't shrink).
@@ -167,7 +174,9 @@ mod tests {
         let clip = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect::<Vec<_>>();
         write(&p, &[(SPEAKER.into(), b"2 devon\n".to_vec()), ("892362dd056bbf55.mp3".into(), clip.clone())]).unwrap();
         let pack = Pack::open(&p).unwrap();
-        assert_eq!(pack.speaker(), Some((Who::Npc(2), "devon".into())));
+        assert_eq!(pack.speaker(), Some((vec![Who::Npc(2)], "devon".into())));
+        assert_eq!(whos("s754,s572"), Some(vec![Who::Shape(754), Who::Shape(572)]));
+        assert_eq!(whos("s754,"), None);
         assert_eq!(
             ["s97".parse(), "S97".parse(), "97".parse(), "s623q4".parse()],
             [Ok(Who::Shape(97)), Ok(Who::Shape(97)), Ok(Who::Npc(97)), Ok(Who::Quality(623, 4))]
