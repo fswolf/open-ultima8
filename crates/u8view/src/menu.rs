@@ -44,6 +44,8 @@ const BEGINNING_DOWN: i32 = 22;
 const TURN_AT: [(i32, i32); 2] = [(34, 3), (245, 3)];
 /// The descriptions' font (black, small), how wide one can be, and its colour pointed at.
 const DESC_FONT: usize = 4;
+/// The client's version, low on the left under the main page (ours).
+const VERSION_FONT: usize = 0;
 const DESC_W: i32 = 95;
 const DESC_LIT: [u8; 3] = [170, 30, 30];
 
@@ -430,6 +432,8 @@ impl Menu {
                     let rect = art.draw(canvas, ENTRIES, 2 * k + on as u32, bx + 307 / 2 + 13, by + 18 + k as i32 * 14);
                     hits.push((rect, h));
                 }
+                let v = self.label(VERSION_FONT, concat!("Open Ultima8 v", env!("CARGO_PKG_VERSION")));
+                text::draw_plain(canvas, ss, &v, 4, vh as i32 - v.h as i32 - 4);
             }
             Page::Diary(mode) => {
                 // Headings and descriptions, then the corners over them (the back one covers the
