@@ -236,6 +236,10 @@ const QUIETER: [u16; 2] = [
     0xa3, // dripping water (DRIPS, DRIPS2: each drip as it animates)
 ];
 
+/// Background sounds Ryan finds too loud even so, turned down by a tenth more: the docks' wind
+/// and creaks by the Tenebrae bridge (the SFX marker's 0x73 and 0x74) and dripping water.
+const SOFTER: [u16; 3] = [0x73, 0x74, 0xa3];
+
 /// A level from the settings: 0 to 1, by 1%.
 pub fn level(v: f32) -> f32 {
     ((v * 100.0).round() / 100.0).clamp(0.0, 1.0)
@@ -253,10 +257,13 @@ fn background(sfx: u16, looping: bool) -> bool {
 
 /// An effect's volume: what the script set (1 if nothing), less for a background sound (`bg`;
 /// `ambience`: the player's setting for those, 0 to 1).
-fn sfx_level(script: Option<f32>, bg: bool, ambience: f32) -> f32 {
-    script.unwrap_or(1.0) * if bg { AMBIENT * ambience } else { 1.0 }
+fn sfx_level(sfx: u16, script: Option<f32>, bg: bool, ambience: f32) -> f32 {
+    let trim = if SOFTER.contains(&sfx) { 0.9 } else { 1.0 };
+    trim * script.unwrap_or(1.0) * if bg { AMBIENT * ambience } else { 1.0 }
 }
 const COMBAT_SONG: usize = 98;
+/// Running out of the combat stance (WORLD.C plays it as the weapon goes away).
+const COMBAT_RUN_SONG: usize = 110;
 const FANFARE_SONG: usize = 109;
 const DEATH_SONG: usize = 44;
 
@@ -287,8 +294,8 @@ pub struct Audio {
     /// The remade soundtrack's recordings, and whether they're played (Settings: Soundtrack).
     pub soundtrack: crate::soundtrack::Soundtrack,
     pub remade: bool,
-    /// Fighting (or dead): the combat music holds, the game's songs wait.
-    combat: bool,
+    /// Fighting, running out of a fight, or dead: that song (MUSIC.FLX) holds, the game's wait.
+    combat: Option<usize>,
     /// Script-set volume per effect.
     sfx_volume: HashMap<u16, f32>,
     /// The player's level for background sounds (fires, drips, fountains), 0–1.
@@ -357,7 +364,7 @@ impl Audio {
             voice_volume: 1.0,
             off: false,
             wanted: None,
-            combat: false,
+            combat: None,
             effects,
             sfx_on: true,
             steps_on: true,
@@ -416,20 +423,21 @@ impl Audio {
     pub fn play_track(&mut self, index: usize) {
         let i = self.songs.iter().position(|s| s.index == index);
         self.wanted = i;
-        if !self.off && !self.combat && self.current != i && (i.is_some() || index == 0) {
+        if !self.off && self.combat.is_none() && self.current != i && (i.is_some() || index == 0) {
             self.play(i);
         }
     }
 
-    /// The Avatar fights (combat music, MUSIC.FLX 98, as ScummVM's MainActor::setInCombat) or
-    /// stops (back to what the game last asked for).
-    pub fn set_combat(&mut self, on: bool) {
-        if on == self.combat {
+    /// The Avatar fights (combat music, 98: NPC.C setInCombat), runs out of the stance (110) or
+    /// stops (back to what the game last asked for: restoreMusic).
+    pub fn set_combat(&mut self, on: bool, running: bool) {
+        let want = if on { Some(COMBAT_SONG) } else { running.then_some(COMBAT_RUN_SONG) };
+        if want == self.combat {
             return;
         }
-        self.combat = on;
+        self.combat = want;
         if !self.off {
-            let song = if on { self.songs.iter().position(|s| s.index == COMBAT_SONG) } else { self.wanted };
+            let song = want.map_or(self.wanted, |n| self.songs.iter().position(|s| s.index == n));
             self.play(song);
         }
     }
@@ -438,7 +446,7 @@ impl Audio {
     pub fn fanfare(&mut self) {
         let song = |n: usize| self.songs.iter().position(|s| s.index == n);
         let (Some(f), Some(c)) = (song(FANFARE_SONG), song(COMBAT_SONG)) else { return };
-        if self.off || !self.combat {
+        if self.off || self.combat != Some(COMBAT_SONG) {
             return;
         }
         self.play(Some(f));
@@ -458,7 +466,7 @@ impl Audio {
 
     /// The Avatar died: its lament (44), and the game's songs wait.
     pub fn death(&mut self) {
-        self.combat = true;
+        self.combat = Some(DEATH_SONG);
         if !self.off {
             self.play(self.songs.iter().position(|s| s.index == DEATH_SONG));
         }
@@ -546,7 +554,7 @@ impl Audio {
         }
         let Some((pcm, rate)) = self.effects.as_mut().and_then(|b| b.clip(sfx as usize)) else { return };
         let bg = bg || background(sfx, looping);
-        let volume = level * sfx_level(self.sfx_volume.get(&sfx).copied(), bg, self.ambience);
+        let volume = level * sfx_level(sfx, self.sfx_volume.get(&sfx).copied(), bg, self.ambience);
         let step = rate as f64 / self.rate as f64;
         let mut mix = self.mixer();
         if looping {
@@ -577,7 +585,7 @@ impl Audio {
         self.sfx_volume.insert(sfx, v);
         let mut mix = self.mixer();
         for x in mix.voices.iter_mut().filter(|x| x.kind == Kind::Sfx(sfx)) {
-            x.volume = sfx_level(Some(v), x.bg, self.ambience);
+            x.volume = sfx_level(sfx, Some(v), x.bg, self.ambience);
         }
     }
 
@@ -587,7 +595,7 @@ impl Audio {
         let mut mix = self.mixer();
         for x in mix.voices.iter_mut() {
             if let Kind::Sfx(sfx) = x.kind {
-                x.volume = sfx_level(self.sfx_volume.get(&sfx).copied(), x.bg, self.ambience);
+                x.volume = sfx_level(sfx, self.sfx_volume.get(&sfx).copied(), x.bg, self.ambience);
             }
         }
     }
@@ -910,10 +918,14 @@ mod tests {
     #[test]
     fn background_sounds_are_quieter() {
         // Ryan: fireplaces (playAmbientSFX's loops) were far too loud next to everything else.
-        assert_eq!(sfx_level(None, false, 0.0), 1.0, "other effects aren't background");
-        assert_eq!(sfx_level(None, true, 1.0), 0.25);
-        assert_eq!(sfx_level(Some(0.5), true, 1.0), 0.125, "a script's own volume still applies");
-        assert_eq!(sfx_level(None, true, 0.5), 0.125, "and the player's background level");
+        assert_eq!(sfx_level(1, None, false, 0.0), 1.0, "other effects aren't background");
+        assert_eq!(sfx_level(1, None, true, 1.0), 0.25);
+        assert_eq!(sfx_level(1, Some(0.5), true, 1.0), 0.125, "a script's own volume still applies");
+        assert_eq!(sfx_level(1, None, true, 0.5), 0.125, "and the player's background level");
+        // The bridge's wind and creaks and the drips, a tenth below that.
+        for sfx in [0x73, 0x74, 0xa3] {
+            assert!((sfx_level(sfx, None, true, 1.0) - 0.225).abs() < 1e-6);
+        }
         assert!(background(0x86, true) && !background(1, false), "loops are");
         // And the dripping (one drip at a time) and the hourglass's tick.
         assert!(background(0xa3, false) && background(0x7a, false));

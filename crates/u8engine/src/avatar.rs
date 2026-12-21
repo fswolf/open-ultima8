@@ -444,6 +444,11 @@ impl Avatar {
         self.glide_by(world, 0.0)
     }
 
+    /// Out of the stance to run, back into it when he stops (the run's own music plays).
+    pub fn combat_pending(&self) -> bool {
+        self.pending
+    }
+
     /// Advance by `dt` seconds. Returns true if the Avatar moved or changed frame.
     pub fn update(&mut self, gd: &GameData, world: &mut World, input: &Input, dt: f32) -> bool {
         let mut changed = false;
@@ -522,6 +527,7 @@ impl Avatar {
                 (self.pending, self.combat) = (false, true);
                 world.set_in_combat(AVATAR, true);
                 self.queue(action::WALK, None);
+                self.queue(action::READY_WEAPON, None);
             } else if self.last.0 == action::RUN && !self.combat {
                 self.queue(action::WALK, None);
             }
@@ -560,8 +566,10 @@ impl Avatar {
         if self.combat {
             let back = (dir + 4) % 8;
             if input.run {
+                // He puts the weapon away first (WORLD.C: clrInCombat, which sheathes it).
                 (self.combat, self.pending) = (false, true);
                 world.set_in_combat(AVATAR, false);
+                self.queue(action::UNREADY_WEAPON, None);
             } else if self.dir == back {
                 self.queue(action::RETREAT, Some(back));
             } else if !self.turn_to(dir, false) {

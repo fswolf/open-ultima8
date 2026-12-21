@@ -103,7 +103,7 @@ impl App {
         #[cfg(feature = "audio")]
         if let Some(a) = &mut self.audio {
             if !self.game.avatar_dead() {
-                a.set_combat(self.game.in_combat());
+                a.set_combat(self.game.in_combat(), self.game.avatar.as_ref().is_some_and(|v| v.combat_pending()));
             }
         }
         // Into combat stance: the paperdoll goes (DOS closes it within a moment of the first swing).

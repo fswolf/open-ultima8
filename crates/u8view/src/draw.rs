@@ -154,10 +154,6 @@ impl App {
         let mut canvas = Canvas::new(&mut self.buf, bw, bh);
         let opts = u8render::DrawOpts { lights: self.view.lighting, ..self.view.opts };
         self.painter.draw(&self.game.data, &mut self.game.world, &mut self.cache, cam, &mut canvas, opts);
-        // (The lights nearest the middle, as many as the presenter takes.)
-        let mid = |l: &u8render::Light| (l.x - bw as f32 / 2.0).powi(2) + (l.y - bh as f32 / 2.0).powi(2);
-        self.painter.lights.sort_by(|a, b| mid(a).total_cmp(&mid(b)));
-        self.painter.lights.truncate(gpu::LIGHTS);
         crate::cheats::draw_outlines(&self.cheat, &self.game.world, &mut canvas, cam, world_ss);
         // Where the carried thing would go: its outline (drawn see-through, as the original
         // draws its copy flagged unseen: DLITEM.C).
@@ -186,6 +182,7 @@ impl App {
         self.overlay = px;
         let gpu = self.gpu.as_mut().unwrap();
         gpu.upload(gpu::Layer::World, &self.buf, bw, bh);
+        gpu.upload_tags(&self.painter.tags);
         if used {
             gpu.upload(gpu::Layer::Overlay, &self.overlay, ow, oh);
         }
@@ -361,11 +358,15 @@ impl App {
 
     /// Enhanced lighting now: how bright the world is away from lights, and its lights (see
     /// [`gpu::Lit`]). Off: as drawn.
-    fn lighting(&self) -> (f32, Vec<[f32; 6]>) {
+    fn lighting(&self) -> (f32, Vec<[f32; 8]>) {
         if !self.view.lighting {
             return (1.0, vec![]);
         }
-        let (ambient, glow) = lighting_at(self.game.minutes() % (24 * 60), self.view.light);
+        let under = UNDERGROUND.contains(&self.game.world.map());
+        let (ambient, glow) = lighting_at(self.game.minutes() % (24 * 60), self.view.light, under);
+        if glow <= 0.0 {
+            return (ambient, vec![]); // (by day: nothing to paint)
+        }
         static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         let t = START.get_or_init(Instant::now).elapsed().as_secs_f32();
         let lights = (self.painter.lights.iter())
@@ -373,41 +374,53 @@ impl App {
                 // Flames flicker, each in its own time.
                 let p = t * 7.0 + l.id as f32 * 1.7;
                 let k = glow * if l.flame { 0.9 + 0.06 * p.sin() + 0.04 * (p * 2.3).sin() } else { 1.0 };
-                [l.x, l.y, l.r, l.rgb[0] * k, l.rgb[1] * k, l.rgb[2] * k]
+                [l.x, l.y, l.r, l.rgb[0] * k, l.rgb[1] * k, l.rgb[2] * k, l.z as f32, l.top as f32]
             })
             .collect();
         (ambient, lights)
     }
 }
 
-/// Enhanced lighting at `minute` of the day and `strength` (0–1): how bright the world is away
+/// Maps under the ground (caves, catacombs, tombs, the lava caves): night at every hour. Not the
+/// island of the sorcerers (12, where it rains) nor maps that are partly in the open (8).
+const UNDERGROUND: [u16; 16] = [14, 15, 16, 24, 25, 26, 28, 31, 33, 44, 47, 49, 50, 51, 54, 57];
+
+/// Enhanced lighting at `minute` of the day and `strength` (0–1), `under` the ground or not:
+/// how bright the world is away
 /// from lights (night, at full strength, about a third as bright; dusk and dawn between) and
-/// how strongly lights add to it (a little by day, fully at night).
-fn lighting_at(minute: u32, strength: f32) -> (f32, f32) {
+/// how strongly lights add to it (not by day: it's bright already; growing at dusk). Lava and
+/// flames keep their daytime look, so they stand out only as the rest darkens.
+fn lighting_at(minute: u32, strength: f32, under: bool) -> (f32, f32) {
     let h = minute as f32 / 60.0;
     let night = match h {
+        _ if under => 1.0,
         h if !(4.0..22.0).contains(&h) => 1.0,
         h if h < 7.0 => (7.0 - h) / 3.0,
         h if h >= 18.0 => (h - 18.0) / 4.0,
         _ => 0.0,
     };
-    (1.0 - 0.65 * strength * night, strength * (0.3 + 0.9 * night))
+    (1.0 - 0.65 * strength * night, 1.2 * strength * night)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Day as drawn; night darkest; dusk and dawn between; off at no strength; lights glow a
-    /// little by day and most at night.
+    /// Day as drawn; night darkest; dusk and dawn between; off at no strength; lights glow only
+    /// as night falls, by the strength.
     #[test]
     fn night_falls_and_lights_glow() {
-        let at = |h: u32| lighting_at(h * 60, 1.0);
+        let at = |h: u32| lighting_at(h * 60, 1.0, false);
         assert_eq!(at(12).0, 1.0, "noon as drawn");
         assert!((at(0).0 - 0.35).abs() < 1e-6, "midnight");
         assert!(at(20).0 < 1.0 && at(20).0 > at(23).0 && at(5).0 > at(2).0 && at(5).0 < 1.0, "dusk, dawn");
-        assert_eq!(lighting_at(0, 0.0), (1.0, 0.0), "no strength: no change");
-        assert!(at(12).1 > 0.0 && at(0).1 > at(12).1, "lights by day and night");
+        assert_eq!(lighting_at(0, 0.0, false), (1.0, 0.0), "no strength: no change");
+        assert_eq!(lighting_at(12 * 60, 1.0, true), at(0), "under the ground it's always night");
+        assert_eq!(at(12).1, 0.0, "no glow by day");
+        assert!(
+            at(20).1 > 0.0 && at(0).1 > at(20).1 && lighting_at(0, 0.5, false).1 < at(0).1,
+            "by night and strength"
+        );
     }
 
     /// The world lands on whole screen pixels at any zoom (so its pixels stay crisp as it

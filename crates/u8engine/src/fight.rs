@@ -444,23 +444,20 @@ impl Game {
         self.world.roll(10) == 0 && self.near(crate::monsters::SKULL, &it, GHOST_SKULLS) < 3
     }
 
-    /// How far `id`'s attack reaches facing `dir` (1 if its frames don't say).
+    /// How far `id`'s attack reaches facing `dir` (0: it can't strike, as the stand-in swings of
+    /// Devon and other townsfolk; ANIMPRIM.C weaponCheck).
     fn reach(&self, id: ObjId, dir: usize) -> i32 {
         let Some(it) = self.world.get(id) else { return 0 };
         let frames = self.data.anims.get(it.shape, action::ATTACK).and_then(|a| a.frames.get(dir));
-        frames.map_or(0, |f| f.iter().map(|f| f.attack_range()).max().unwrap_or(0).max(1))
+        frames.map_or(0, |f| f.iter().map(|f| f.attack_range()).max().unwrap_or(0))
     }
 
-    /// The reach of frame `step` of `id`'s attack (0: this frame doesn't strike). Attacks whose
-    /// frames don't say strike once, halfway through.
+    /// The reach of frame `step` of `id`'s attack (0: this frame doesn't strike).
     fn strike_range(&self, id: ObjId, dir: usize, step: usize) -> i32 {
         let Some(it) = self.world.get(id) else { return 0 };
         let Some(frames) = self.data.anims.get(it.shape, action::ATTACK).and_then(|a| a.frames.get(dir)) else {
             return 0;
         };
-        if frames.iter().all(|f| f.attack_range() == 0) {
-            return (step == frames.len() / 2) as i32;
-        }
         frames.get(step).map_or(0, |f| f.attack_range())
     }
 

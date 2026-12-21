@@ -7,15 +7,17 @@ struct U {
     m: array<vec4<f32>, 3>,
     // how far the screen has turned upside down (0–65535, 32768 over), and its height in pixels
     inv: f32, h: f32, pad: vec2<f32>,
-    // Enhanced lighting: brightness away from lights (1: as drawn), how many lights, texels per
-    // world-frame pixel; each light's middle (texels of the world frame) and 1 / its reach
-    // squared, then colour.
+    // Enhanced lighting: brightness away from lights (1: as drawn), 1 if there are lights, texels
+    // per world-frame pixel.
     lit: vec4<f32>,
-    lights: array<vec4<f32>, 64>,
 };
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var<uniform> u: U;
+// Each world-frame pixel's tag: the height of what's drawn there, halved, and 128 if it glows.
+@group(0) @binding(3) var tags: texture_2d<u32>;
+// The lights' pools, added up (lightmap.wgsl), the world frame's size.
+@group(0) @binding(4) var light: texture_2d<f32>;
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
     return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
@@ -149,17 +151,15 @@ fn inverted_row(i: i32) -> i32 {
     }
     // Premultiplied: back to straight colour for the fade and gamma.
     var c = s.rgb / max(s.a, 1e-4);
-    // Enhanced lighting: darker by the hour, lit round fires and lamps (soft-edged pools).
-    if (u.lit.x < 0.999 || u.lit.y > 0.5) {
-        let p = t / u.lit.z;
+    // Enhanced lighting: darker by the hour, lit by the light map (fires' and lamps' soft pools,
+    // each only on what stands about as high as it); lava and flames keep their daytime look (by
+    // day and with no strength, all is as drawn).
+    let p = clamp(vec2<i32>(t / u.lit.z), vec2<i32>(0), vec2<i32>(textureDimensions(tags)) - 1);
+    if ((u.lit.x < 0.999 || u.lit.y > 0.5) && textureLoad(tags, p, 0).r < 128u) {
+        // (No lights: none painted this frame, so the map isn't read.)
         var glow = vec3<f32>(0.0);
-        for (var i = 0; i < i32(u.lit.y); i++) {
-            let l = u.lights[i * 2];
-            let v = p - l.xy;
-            let f = 1.0 - dot(v, v) * l.z;
-            if (f > 0.0) {
-                glow += u.lights[i * 2 + 1].rgb * f * f;
-            }
+        if (u.lit.y > 0.5) {
+            glow = textureLoad(light, min(p, vec2<i32>(textureDimensions(light)) - 1), 0).rgb;
         }
         c = min(c * (vec3<f32>(u.lit.x) + glow), vec3<f32>(1.0));
     }

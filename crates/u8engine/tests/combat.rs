@@ -50,6 +50,33 @@ fn the_avatar_draws_its_weapon_and_fights() {
     assert!(g.world.overlay(AVATAR).is_none());
 }
 
+/// Running out of a fight (WORLD.C): the weapon goes away, then he runs, out of the stance (the
+/// run has its own music); let go, it's drawn again and he's back in the stance.
+#[test]
+#[ignore]
+fn running_puts_the_weapon_away_till_he_stops() {
+    use u8data::anim::action;
+    let Some(mut g) = saved(2) else { return };
+    assert!(g.put_avatar(41, (19850, 6450, 48))); // (the red brick house: room to run north-east)
+    let acts = |g: &mut Game, input: Input, secs: f32| {
+        (0..(secs * 30.0) as usize)
+            .map(|_| {
+                g.update(1.0 / 30.0, &input);
+                g.take_events();
+                g.avatar.as_ref().unwrap().action()
+            })
+            .collect::<Vec<_>>()
+    };
+    acts(&mut g, Input { combat: true, ..Default::default() }, 1.0 / 30.0);
+    acts(&mut g, Input::default(), 1.5);
+    let seen = acts(&mut g, Input { dir: Some(1), run: true, ..Default::default() }, 2.0);
+    assert!(seen.contains(&action::UNREADY_WEAPON) && seen.contains(&action::RUN), "{seen:?}");
+    assert!(!g.in_combat() && g.avatar.as_ref().unwrap().combat_pending());
+    let seen = acts(&mut g, Input::default(), 2.0);
+    assert!(seen.contains(&action::READY_WEAPON) && g.in_combat(), "{seen:?}");
+    assert!(!g.avatar.as_ref().unwrap().combat_pending());
+}
+
 #[test]
 #[ignore]
 fn swings_hurt_people_until_they_die() {
@@ -1505,4 +1532,56 @@ fn the_avatar_staggers_back_from_the_blow() {
         }
     }
     assert_eq!(stumbled, Some(2), "staggers facing east, towards Mythran");
+}
+
+/// Slot 0 (DOS-made, day 1): the Avatar by Devon's fire on map 3 with `hp` hit points.
+fn by_devon(hp: i16) -> Option<Game> {
+    let mut g = saved(0)?;
+    g.stats.get_mut(AVATAR)?.hp = hp;
+    Some(g)
+}
+
+/// The Avatar's hit points lost over `ticks`, standing still.
+fn hp_lost(g: &mut Game, ticks: usize) -> i16 {
+    let hp = |g: &Game| g.stats.get(AVATAR).map_or(0, |s| s.hp);
+    let (was, mut least) = (hp(g), hp(g));
+    for _ in 0..ticks {
+        g.update(1.0 / 30.0, &Input::default());
+        g.take_events();
+        least = least.min(hp(g));
+    }
+    was - least
+}
+
+/// Devon struck (claude/devon-fights-back.md): he goes after the Avatar but his swing is a
+/// stand-in with no reach that can never strike (ANIMPRIM.C weaponCheck), so he only walks up
+/// to him and stays there (COMBATBR.C process: no strike, a walk at him).
+#[test]
+#[ignore]
+fn devon_struck_follows_but_never_strikes() {
+    let Some(mut g) = by_devon(30) else { return };
+    g.receive_hit(2, AVATAR, 0, 1, u8engine::combat::dmg::NORMAL);
+    assert!(g.world.in_combat(2) && g.world.target(2).now == AVATAR);
+    let d = g.world.get(2).unwrap();
+    assert!(g.put_avatar(3, (d.x + 350, d.y, d.z)), "room 350 east of Devon");
+    assert_eq!(hp_lost(&mut g, 3600), 0, "Devon can't hurt him");
+    let (d, a) = (g.world.get(2).unwrap(), g.world.get(AVATAR).unwrap());
+    let gap = (d.x - a.x).abs().max((d.y - a.y).abs());
+    assert!(gap <= 100, "Devon came up to him: {gap} away");
+}
+
+/// The others with that stand-in (a townsman, 403; Mythran, 190) can't hurt him either; a guard
+/// (574) and a ghoul (119), whose swings reach, still do.
+#[test]
+#[ignore]
+fn only_those_whose_swings_reach_strike() {
+    for (shape, strikes) in [(403, false), (190, false), (574, true), (119, true)] {
+        let Some(mut g) = by_devon(250) else { return };
+        let a = g.world.get(AVATAR).unwrap();
+        let egg = u8data::map::Item { x: a.x + 128, y: a.y, z: a.z, quality: shape, ..Default::default() };
+        let id = g.hatch_monster(egg).unwrap_or_else(|| panic!("a {shape} beside him"));
+        g.receive_hit(id, AVATAR, 0, 1, u8engine::combat::dmg::NORMAL);
+        let lost = hp_lost(&mut g, 1800);
+        assert_eq!(lost > 0, strikes, "shape {shape}: {lost} lost");
+    }
 }

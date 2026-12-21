@@ -6,13 +6,11 @@ use anyhow::{anyhow, Result};
 use std::sync::Arc;
 use winit::{event_loop::ActiveEventLoop, window::Window};
 
+mod lightmap;
 mod scalefx;
 
-/// The most lights the world is lit by at once (enhanced lighting; the nearest are kept).
-pub const LIGHTS: usize = 32;
-
 /// The uniform block's size (see `U` in the shader).
-const UNIFORMS: usize = 112 + LIGHTS * 32;
+const UNIFORMS: usize = 112;
 
 const SHADER: &str = include_str!("shader.wgsl");
 
@@ -42,11 +40,12 @@ pub struct Place {
 }
 
 /// Enhanced lighting over the world: how bright it is away from any light (1: as drawn), and
-/// its lights in the world frame's pixels (x, y, reach, then colour times strength).
+/// its lights in the world frame's pixels (x, y, reach, then colour times strength, then how
+/// high it stands in the world, bottom and top), as many as there are.
 #[derive(Clone, Copy, Debug)]
 pub struct Lit<'a> {
     pub ambient: f32,
-    pub lights: &'a [[f32; 6]],
+    pub lights: &'a [[f32; 8]],
 }
 
 /// The world, and the windows and menus over it.
@@ -86,6 +85,12 @@ pub struct Gpu {
     fx_kit: Option<scalefx::Kit>,
     fx: Option<Fx>,
     fx_stale: bool,
+    /// Enhanced lighting, the world texture's size: its pixel tags (see `u8render::light::tag`)
+    /// and its light map, painted each frame; and a blank of each for the overlay.
+    tags: Option<wgpu::Texture>,
+    light: Option<wgpu::Texture>,
+    blank: (wgpu::Texture, wgpu::Texture),
+    light_map: lightmap::LightMap,
 }
 
 impl Gpu {
@@ -144,6 +149,22 @@ impl Gpu {
                 ),
                 entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
                 entry(
+                    3,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    4,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                entry(
                     2,
                     wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
@@ -199,6 +220,8 @@ impl Gpu {
             })
         };
         let ubufs = [ubuf(), ubuf()];
+        let light_map = lightmap::LightMap::new(&device, lightmap::format(&adapter));
+        let blank = (tag_texture(&device, 1, 1), lightmap::texture(&device, 1, 1, light_map.format));
         Ok(Self {
             surface,
             device,
@@ -212,6 +235,10 @@ impl Gpu {
             fx_kit: None,
             fx: None,
             fx_stale: true,
+            tags: None,
+            light: None,
+            blank,
+            light_map,
         })
     }
 
@@ -250,19 +277,48 @@ impl Gpu {
         let format = self.tex_format();
         let kit = self.fx_kit.get_or_insert_with(|| scalefx::Kit::new(&self.device, format));
         let passes = scalefx::Passes::new(&self.device, kit, &world.tex, format);
-        let view = passes.out.create_view(&Default::default());
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind = self.bind(&passes.out, 0);
+        let out = Tex { tex: passes.out.clone(), w: world.w * 3, h: world.h * 3, bind };
+        self.fx = Some(Fx { passes, out });
+        self.fx_stale = true;
+    }
+
+    /// Layer `n`'s bind group: its picture `tex`, the sampler, its uniforms, and its tags and
+    /// light map (the world's; blank for the overlay).
+    fn bind(&self, tex: &wgpu::Texture, n: usize) -> wgpu::BindGroup {
+        let view = tex.create_view(&Default::default());
+        let tags = self.tags.as_ref().filter(|_| n == 0).unwrap_or(&self.blank.0).create_view(&Default::default());
+        let light = self.light.as_ref().filter(|_| n == 0).unwrap_or(&self.blank.1).create_view(&Default::default());
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: self.ubufs[0].as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: self.ubufs[n].as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&tags) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&light) },
             ],
-        });
-        let out = Tex { tex: passes.out.clone(), w: world.w * 3, h: world.h * 3, bind };
-        self.fx = Some(Fx { passes, out });
-        self.fx_stale = true;
+        })
+    }
+
+    /// The world's pixel tags (one byte each, the world texture's size; ignored otherwise).
+    pub fn upload_tags(&mut self, tags: &[u8]) {
+        let (Some(t), Some(w)) = (&self.tags, &self.texs[0]) else { return };
+        if tags.len() != (w.w * w.h) as usize {
+            return;
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: t,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            tags,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w.w), rows_per_image: Some(w.h) },
+            wgpu::Extent3d { width: w.w, height: w.h, depth_or_array_layers: 1 },
+        );
     }
 
     /// The layer's pixels (premultiplied RGBA, `w`×`h`).
@@ -286,16 +342,13 @@ impl Gpu {
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
-            let view = tex.create_view(&Default::default());
-            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                    wgpu::BindGroupEntry { binding: 2, resource: self.ubufs[n].as_entire_binding() },
-                ],
-            });
+            if layer == Layer::World {
+                let tags = tag_texture(&self.device, w, h);
+                self.light_map.read(&self.device, &tags);
+                (self.tags, self.light) =
+                    (Some(tags), Some(lightmap::texture(&self.device, w, h, self.light_map.format)));
+            }
+            let bind = self.bind(&tex, n);
             self.texs[n] = Some(Tex { tex, w, h, bind });
         }
         let Some(t) = &self.texs[n] else { return };
@@ -356,24 +409,24 @@ impl Gpu {
             let mut u = [0u8; UNIFORMS];
             let tail = [inverted as f32, self.config.height as f32, 0.0, 0.0];
             // (ScaleFX's picture is three times the world frame's size.)
-            let lights = if n == 0 { &lit.lights[..lit.lights.len().min(LIGHTS)] } else { &[] };
+            let world = n == 0;
             let light = [
-                if n == 0 { lit.ambient } else { 1.0 },
-                lights.len() as f32,
-                if fx && n == 0 { 3.0 } else { 1.0 },
+                if world { lit.ambient } else { 1.0 },
+                (world && !lit.lights.is_empty()) as u8 as f32,
+                if fx && world { 3.0 } else { 1.0 },
                 0.0,
             ];
-            let each =
-                lights.iter().flat_map(|l| [l[0], l[1], 1.0 / (l[2] * l[2]).max(1.0), 0.0, l[3], l[4], l[5], 0.0]);
-            for (k, v) in
-                head.iter().chain(fade.iter()).chain(tail.iter()).chain(light.iter()).copied().chain(each).enumerate()
-            {
+            for (k, v) in head.iter().chain(fade.iter()).chain(tail.iter()).chain(light.iter()).copied().enumerate() {
                 u[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());
             }
             self.queue.write_buffer(&self.ubufs[n], 0, &u);
         }
         let view = frame.texture.create_view(&Default::default());
         let mut enc = self.device.create_command_encoder(&Default::default());
+        // (Only while lit: otherwise the presenter doesn't read it.)
+        if let (Some(out), Some(w), false) = (&self.light, &self.texs[0], lit.lights.is_empty()) {
+            self.light_map.paint(&self.device, &self.queue, &mut enc, out, (w.w, w.h), lit.lights);
+        }
         if let (Some(f), Some(kit)) =
             (self.fx.as_ref().filter(|_| fx && std::mem::take(&mut self.fx_stale)), &self.fx_kit)
         {
@@ -413,6 +466,20 @@ impl Gpu {
     }
 }
 
+/// A texture of pixel tags, `w`×`h`, one byte each.
+pub(super) fn tag_texture(device: &wgpu::Device, w: u32, h: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Uint,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     /// The shaders parse, validate and become each system's own: SPIR-V (Vulkan: Linux, Windows),
@@ -420,7 +487,9 @@ mod tests {
     /// opens.
     #[test]
     fn the_shaders_compile() {
-        for src in [super::SHADER, &super::scalefx::source(false), &super::scalefx::source(true)] {
+        for src in
+            [super::SHADER, super::lightmap::SHADER, &super::scalefx::source(false), &super::scalefx::source(true)]
+        {
             let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));
             let info =
                 naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())

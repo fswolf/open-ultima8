@@ -464,6 +464,9 @@ pub struct Painter {
     hidden: Hidden,
     /// The lights the last [`Painter::draw`] drew (canvas pixels).
     pub lights: Vec<crate::Light>,
+    /// With lights: each canvas pixel's [`crate::light::tag`] (what's drawn there: how high, and
+    /// whether it glows).
+    pub tags: Vec<u8>,
 }
 
 impl Default for Painter {
@@ -481,6 +484,7 @@ impl Painter {
             bounds: [0; 4],
             hidden: Hidden::default(),
             lights: vec![],
+            tags: vec![],
         }
     }
 
@@ -636,6 +640,10 @@ impl Painter {
         cache.begin_frame();
         canvas.fill([0, 0, 0, 255]);
         self.lights.clear();
+        self.tags.clear();
+        if opts.lights {
+            self.tags.resize((canvas.w * canvas.h) as usize, 0);
+        }
         let vis = self.in_view(gd, world, view, opts);
         for i in self.sort(gd, world, &vis) {
             let e = world.entry(i);
@@ -648,9 +656,16 @@ impl Painter {
                 false => canvas.blit(sp, x, y),
             };
             draw(canvas, &sp, px - sp.xoff, py - sp.yoff);
+            let tag = crate::light::tag(it.z, crate::light::glows(it.shape, it.frame));
+            if opts.lights && !ghost {
+                mark(&mut self.tags, canvas.w, &sp, px - sp.xoff, py - sp.yoff, tag);
+            }
             if let Some(o) = world.overlay(world.id(i)) {
                 if let Some(wp) = cache.get(gd, o.shape, o.frame, o.flip) {
                     draw(canvas, &wp, px + o.dx * s - wp.xoff, py + o.dy * s - wp.yoff);
+                    if opts.lights && !ghost {
+                        mark(&mut self.tags, canvas.w, &wp, px + o.dx * s - wp.xoff, py + o.dy * s - wp.yoff, tag);
+                    }
                 }
             }
         }
@@ -669,7 +684,16 @@ impl Painter {
             let Some(sp) = cache.get(gd, it.shape, it.frame, it.flags & FLIPPED != 0) else { continue };
             let (px, py) = drawn_at(world, i, s, cam);
             let (x, y) = ((px - sp.xoff) as f32 + sp.w as f32 / 2.0, (py - sp.yoff) as f32 + sp.h as f32 * down);
-            self.lights.push(crate::Light { x, y, r: r * s as f32, rgb, flame, id: world.id(i) as u32 });
+            self.lights.push(crate::Light {
+                x,
+                y,
+                r: r * s as f32,
+                rgb,
+                flame,
+                id: world.id(i) as u32,
+                z: it.z,
+                top: it.z + gd.typeflags.get(it.shape).dims().2,
+            });
         }
     }
 
@@ -725,5 +749,24 @@ impl Painter {
     /// The topmost of `targets`.
     pub fn target(&mut self, gd: &GameData, world: &mut World, sx: i32, sy: i32, opts: DrawOpts) -> Option<ObjId> {
         self.targets(gd, world, sx, sy, opts).into_iter().next()
+    }
+}
+
+/// Tag the pixels `sp` covers at (x, y) on a canvas `w` wide (the opaque ones, and those more
+/// than half covered: what shows).
+fn mark(tags: &mut [u8], w: u32, sp: &crate::Sprite, x: i32, y: i32, tag: u8) {
+    let (w, h) = (w as i32, (tags.len() / w.max(1) as usize) as i32);
+    let row = |r: u32| (0..h).contains(&(y + r as i32)).then(|| ((y + r as i32) * w) as usize);
+    for &(r, a, b) in &sp.runs {
+        let (a, b) = ((x + a as i32).max(0), (x + b as i32).min(w));
+        if let Some(d) = row(r).filter(|_| a < b) {
+            tags[d + a as usize..d + b as usize].fill(tag);
+        }
+    }
+    for &(r, c) in &sp.blends {
+        let dx = x + c as i32;
+        if let Some(d) = row(r).filter(|_| (0..w).contains(&dx) && sp.rgba[((r * sp.w + c) * 4 + 3) as usize] >= 128) {
+            tags[d + dx as usize] = tag;
+        }
     }
 }

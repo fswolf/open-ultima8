@@ -12,6 +12,11 @@ pub struct Light {
     pub rgb: [f32; 3],
     pub flame: bool,
     pub id: u32,
+    /// How high in the world it stands, bottom and top: it lights only what's drawn from a
+    /// little below its bottom to a little above its top (not a cliff or a storey over it, nor
+    /// the floor under: see [`tag`]).
+    pub z: i32,
+    pub top: i32,
 }
 
 const FIRE: [f32; 3] = [1.0, 0.58, 0.26];
@@ -19,6 +24,7 @@ const CANDLE: [f32; 3] = [1.0, 0.74, 0.44];
 const LAMP: [f32; 3] = [1.0, 0.88, 0.58];
 const LAVA: [f32; 3] = [1.0, 0.38, 0.12];
 const BLUE: [f32; 3] = [0.45, 0.55, 1.0];
+const RUBY: [f32; 3] = [0.8, 0.12, 0.1];
 
 /// The furthest any light reaches (game pixels).
 pub const REACH: i32 = 130;
@@ -43,8 +49,29 @@ pub fn of(shape: u32, frame: u32) -> Option<(f32, [f32; 3], bool, f32)> {
         (453, 5..=7) => (50.0, BLUE, true, 0.05),
         (314 | 317, _) => (80.0, LAMP, false, 0.3), // wall lamps
         (67, 0 | 5) => (130.0, LAMP, false, 0.6),   // street lamp (its head and the ground)
+        (805, _) => (45.0, RUBY, false, 0.42),      // the Skull of Quakes' niche: its red stone
+        // Sorcery and blasts: the effects sheet (a fireball's burst, a blast, the Explosion
+        // spell's ring before its smoke), the flames of a ring of fire, a fireball, the blue gate.
+        (578, 0..=17) => (130.0, FIRE, true, 0.5),
+        (578, 20..=34) => (110.0, FIRE, true, 0.5),
+        (578, 40..=52) => (120.0, FIRE, true, 0.5),
+        (230 | 569, _) => (40.0, FIRE, true, 0.6),
+        (260, 4) => (60.0, FIRE, true, 0.5),
+        (703, 2..) => (100.0, BLUE, false, 0.5),
         _ => return None,
     })
+}
+
+/// Lava and flames glow by themselves: drawn as they are, however dark it is (lamps and the
+/// skull's stone light round them, but their posts and niches don't glow).
+pub fn glows(shape: u32, frame: u32) -> bool {
+    shape == 409 || of(shape, frame).is_some_and(|l| ![LAMP, RUBY].contains(&l.1))
+}
+
+/// A pixel's tag for the presenter: the height of what's drawn there, halved (7 bits), and 128
+/// if it glows.
+pub fn tag(z: i32, glows: bool) -> u8 {
+    (z / 2).clamp(0, 127) as u8 | (glows as u8) << 7
 }
 
 #[cfg(test)]
@@ -57,7 +84,23 @@ mod tests {
         assert!(super::of(454, 1).is_some() && super::of(454, 8).is_none(), "a candle, lit and not");
         assert!(super::of(453, 4).is_none() && super::of(453, 5).is_some(), "a tall candle");
         assert!(super::of(145, 0).is_none(), "a wall");
+        assert!(super::of(805, 0).is_some() && !super::glows(805, 0), "the skull's niche: a red light round it");
+        assert!(
+            super::glows(578, 45) && super::glows(569, 3) && super::of(578, 60).is_none(),
+            "a blast, not its smoke"
+        );
         let reach = (0..1000).flat_map(|s| (0..32).filter_map(move |f| super::of(s, f))).map(|l| l.0 as i32).max();
         assert_eq!(reach, Some(super::REACH), "REACH is the furthest");
+    }
+
+    /// Lava and fires glow; a lamp's post and a wall don't. Tags keep the height and the glow.
+    #[test]
+    fn what_glows() {
+        assert!(super::glows(409, 3) && super::glows(267, 0) && super::glows(454, 1));
+        assert!(!super::glows(67, 0) && !super::glows(145, 0) && !super::glows(454, 8));
+        assert_eq!(
+            (super::tag(48, false), super::tag(48, true), super::tag(-8, false), super::tag(400, false)),
+            (24, 152, 0, 127)
+        );
     }
 }
