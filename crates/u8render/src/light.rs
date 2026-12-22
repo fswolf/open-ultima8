@@ -39,12 +39,15 @@ pub fn of(shape: u32, frame: u32) -> Option<(f32, [f32; 3], bool, f32)> {
         (400, 10..) => (80.0, BLUE, true, 0.7),
         (111, 1..) => (120.0, LAVA, false, 0.5), // lava
         (755, 0..=6) => (70.0, LAVA, false, 0.5),
-        (603, 2..=4) => (40.0, LAVA, false, 0.5),           // lava bubbles
-        (452, _) => (55.0, CANDLE, true, 0.15),             // candelabra
-        (454, 0..=7 | 9..=11) => (40.0, CANDLE, true, 0.1), // candles (8 and 12 aren't lit)
-        (454, 13..=15) => (40.0, BLUE, true, 0.1),
-        (453, 0..=3 | 9..=11) => (50.0, CANDLE, true, 0.05), // tall candle (4 and 8 aren't lit)
-        (453, 5..=7) => (50.0, BLUE, true, 0.05),
+        (603, 2..=4) => (40.0, LAVA, false, 0.5), // lava bubbles
+        // Candles (CANDLBRA, TALLCAND, CANDLE): in fours, the first of each unlit (their use
+        // lights it, the next frame, and puts it out; their anim flickers the other three).
+        (452..=454, f) if f % 4 == 0 => return None,
+        (452, _) => (55.0, CANDLE, true, 0.15),   // candelabra
+        (453, 5..=7) => (50.0, BLUE, true, 0.05), // tall candle, the blue-flamed one
+        (453, _) => (50.0, CANDLE, true, 0.05),
+        (454, 13..=15) => (40.0, BLUE, true, 0.1), // candle, the blue-flamed one
+        (454, _) => (40.0, CANDLE, true, 0.1),
         (314 | 317, _) => (80.0, LAMP, false, 0.3), // wall lamps
         (67, 0 | 5) => (130.0, LAMP, false, 0.6),   // street lamp (facing either way): down its post
         (805, _) => (45.0, RUBY, false, 0.42),      // the Skull of Quakes' niche: its red stone
@@ -91,6 +94,15 @@ mod tests {
         assert!(super::of(314, 0).is_some(), "a wall lamp");
         assert!(super::of(454, 1).is_some() && super::of(454, 8).is_none(), "a candle, lit and not");
         assert!(super::of(453, 4).is_none() && super::of(453, 5).is_some(), "a tall candle");
+        for (shape, top) in [(452, 11), (453, 11), (454, 15)] {
+            for f in 0..=top {
+                assert_eq!(
+                    super::of(shape, f).is_some(),
+                    f % 4 != 0,
+                    "{shape} frame {f}: lit unless the first of four"
+                );
+            }
+        }
         assert!(super::of(145, 0).is_none(), "a wall");
         assert!(super::of(805, 0).is_some() && !super::glows(805, 0), "the skull's niche: a red light round it");
         assert!(
