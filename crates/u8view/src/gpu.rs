@@ -39,13 +39,17 @@ pub struct Place {
     pub filter: Filter,
 }
 
-/// Enhanced lighting over the world: how bright it is away from any light (1: as drawn), and
-/// its lights in the world frame's pixels (x, y, reach, then colour times strength, then how
-/// high it stands in the world, bottom and top), as many as there are.
+/// Enhanced lighting over the world: how bright it is away from any light (1: as drawn); its
+/// lights, as many as there are (where in the world, reach in world units, colour times
+/// strength, the face of a wall it's against: see `u8render::Light::wall`); the boxes of the
+/// things drawn (see `u8render::Painter::boxes`); and where the world frame's top left is
+/// (game-screen pixels) and its canvas pixels to a game pixel.
 #[derive(Clone, Copy, Debug)]
 pub struct Lit<'a> {
     pub ambient: f32,
-    pub lights: &'a [[f32; 8]],
+    pub lights: &'a [[f32; 12]],
+    pub boxes: &'a [[f32; 8]],
+    pub view: ((f32, f32), f32),
 }
 
 /// The world, and the windows and menus over it.
@@ -85,9 +89,9 @@ pub struct Gpu {
     fx_kit: Option<scalefx::Kit>,
     fx: Option<Fx>,
     fx_stale: bool,
-    /// Enhanced lighting, the world texture's size: its pixel tags (see `u8render::light::tag`)
+    /// Enhanced lighting, the world texture's size: its pixels' ids (see `u8render::Painter::ids`)
     /// and its light map, painted each frame; and a blank of each for the overlay.
-    tags: Option<wgpu::Texture>,
+    ids: Option<wgpu::Texture>,
     light: Option<wgpu::Texture>,
     blank: (wgpu::Texture, wgpu::Texture),
     light_map: lightmap::LightMap,
@@ -221,7 +225,7 @@ impl Gpu {
         };
         let ubufs = [ubuf(), ubuf()];
         let light_map = lightmap::LightMap::new(&device, lightmap::format(&adapter));
-        let blank = (tag_texture(&device, 1, 1), lightmap::texture(&device, 1, 1, light_map.format));
+        let blank = (lightmap::ids_texture(&device, 1, 1), lightmap::texture(&device, 1, 1, light_map.format));
         Ok(Self {
             surface,
             device,
@@ -235,7 +239,7 @@ impl Gpu {
             fx_kit: None,
             fx: None,
             fx_stale: true,
-            tags: None,
+            ids: None,
             light: None,
             blank,
             light_map,
@@ -283,11 +287,11 @@ impl Gpu {
         self.fx_stale = true;
     }
 
-    /// Layer `n`'s bind group: its picture `tex`, the sampler, its uniforms, and its tags and
+    /// Layer `n`'s bind group: its picture `tex`, the sampler, its uniforms, and its ids and
     /// light map (the world's; blank for the overlay).
     fn bind(&self, tex: &wgpu::Texture, n: usize) -> wgpu::BindGroup {
         let view = tex.create_view(&Default::default());
-        let tags = self.tags.as_ref().filter(|_| n == 0).unwrap_or(&self.blank.0).create_view(&Default::default());
+        let ids = self.ids.as_ref().filter(|_| n == 0).unwrap_or(&self.blank.0).create_view(&Default::default());
         let light = self.light.as_ref().filter(|_| n == 0).unwrap_or(&self.blank.1).create_view(&Default::default());
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -296,18 +300,19 @@ impl Gpu {
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 2, resource: self.ubufs[n].as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&tags) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&ids) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&light) },
             ],
         })
     }
 
-    /// The world's pixel tags (one byte each, the world texture's size; ignored otherwise).
-    pub fn upload_tags(&mut self, tags: &[u8]) {
-        let (Some(t), Some(w)) = (&self.tags, &self.texs[0]) else { return };
-        if tags.len() != (w.w * w.h) as usize {
+    /// The world's pixels' ids (the world texture's size; ignored otherwise).
+    pub fn upload_ids(&mut self, ids: &[u32]) {
+        let (Some(t), Some(w)) = (&self.ids, &self.texs[0]) else { return };
+        if ids.len() != (w.w * w.h) as usize {
             return;
         }
+        let bytes: Vec<u8> = ids.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: t,
@@ -315,8 +320,8 @@ impl Gpu {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            tags,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w.w), rows_per_image: Some(w.h) },
+            &bytes,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w.w * 4), rows_per_image: Some(w.h) },
             wgpu::Extent3d { width: w.w, height: w.h, depth_or_array_layers: 1 },
         );
     }
@@ -343,10 +348,9 @@ impl Gpu {
                 view_formats: &[],
             });
             if layer == Layer::World {
-                let tags = tag_texture(&self.device, w, h);
-                self.light_map.read(&self.device, &tags);
-                (self.tags, self.light) =
-                    (Some(tags), Some(lightmap::texture(&self.device, w, h, self.light_map.format)));
+                let ids = lightmap::ids_texture(&self.device, w, h);
+                (self.ids, self.light) =
+                    (Some(ids), Some(lightmap::texture(&self.device, w, h, self.light_map.format)));
             }
             let bind = self.bind(&tex, n);
             self.texs[n] = Some(Tex { tex, w, h, bind });
@@ -425,7 +429,18 @@ impl Gpu {
         let mut enc = self.device.create_command_encoder(&Default::default());
         // (Only while lit: otherwise the presenter doesn't read it.)
         if let (Some(out), Some(w), false) = (&self.light, &self.texs[0], lit.lights.is_empty()) {
-            self.light_map.paint(&self.device, &self.queue, &mut enc, out, (w.w, w.h), lit.lights);
+            let ids = self.ids.as_ref().unwrap_or(&self.blank.0);
+            let size = (w.w, w.h);
+            self.light_map.paint(
+                &self.device,
+                &self.queue,
+                &mut enc,
+                (out, ids),
+                size,
+                lit.view,
+                lit.lights,
+                lit.boxes,
+            );
         }
         if let (Some(f), Some(kit)) =
             (self.fx.as_ref().filter(|_| fx && std::mem::take(&mut self.fx_stale)), &self.fx_kit)
@@ -464,20 +479,6 @@ impl Gpu {
         self.queue.submit([enc.finish()]);
         self.queue.present(frame);
     }
-}
-
-/// A texture of pixel tags, `w`×`h`, one byte each.
-pub(super) fn tag_texture(device: &wgpu::Device, w: u32, h: u32) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Uint,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    })
 }
 
 #[cfg(test)]
