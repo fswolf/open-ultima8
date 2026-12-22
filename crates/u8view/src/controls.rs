@@ -424,7 +424,7 @@ impl App {
         if top == AVATAR {
             return Some(u8engine::Place::Avatar); // (on his own figure: worn or into his pack)
         }
-        if w.index(top).is_some_and(|i| !w.entry(i).traits.actor) && u8engine::equip::holds(&self.game.data, w, top) {
+        if drops_into(&self.game.data, w, top) {
             return Some(u8engine::Place::Into { container: top, at: gumps::STOW_AT });
         }
         let below = Some(top).filter(|&o| w.index(o).is_some_and(|i| w.entry(i).traits.land))?;
@@ -735,12 +735,42 @@ impl App {
     }
 }
 
+/// Locked chests (LCHST_EW, LCHST_NS: their look says "locked chest").
+const LOCKED_CHESTS: [u32; 2] = [618, 673];
+
+/// Does a thing dropped on `top` on the map go into it? A bag or chest, not someone, not a
+/// locked chest. (Ours: DOS puts things into a container only through its open window.)
+fn drops_into(gd: &u8data::GameData, w: &u8engine::world::World, top: ObjId) -> bool {
+    let locked = w.get(top).is_some_and(|it| LOCKED_CHESTS.contains(&it.shape));
+    w.index(top).is_some_and(|i| !w.entry(i).traits.actor) && !locked && u8engine::equip::holds(gd, w, top)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use u8engine::{avatar::Input, Game, Place};
 
     type Rect = [i32; 4];
+
+    /// Dropped on the map onto a chest, a thing goes in; onto a locked chest, it doesn't.
+    #[test]
+    #[ignore]
+    fn nothing_is_dropped_into_a_locked_chest() {
+        let Some(dir) = std::env::var("U8_DATA").ok().map(std::path::PathBuf::from) else { return };
+        let mut g = Game::open(&dir, Some(2), None).unwrap();
+        let (mut locked, mut open) = (0, 0);
+        for map in 1..60u16 {
+            g.put_avatar(map, (0, 0, 0));
+            for id in g.world.objects().collect::<Vec<_>>() {
+                match g.world.get(id).map(|it| it.shape) {
+                    Some(618 | 673) => (locked += 1, assert!(!drops_into(&g.data, &g.world, id))).0,
+                    Some(78 | 117) => (open += 1, assert!(drops_into(&g.data, &g.world, id))).0,
+                    _ => {}
+                }
+            }
+        }
+        assert!(locked > 0 && open > 0, "{locked} locked chests, {open} others");
+    }
 
     /// Save 2 with the backpack open, interface and zoom at 4: the app, the pack and the bottle in it.
     fn carrying() -> Option<(App, ObjId, ObjId)> {
