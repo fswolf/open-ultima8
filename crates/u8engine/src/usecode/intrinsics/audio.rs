@@ -4,17 +4,12 @@ use super::Ctx;
 use crate::usecode::vm::UiEvent;
 use crate::world::ObjId;
 
-/// Scripts whose sounds are a place's background, however they play them: the sound markers
-/// (SFX: wind, drips), the lightning zappers (LITZAPEW, LITZAPNS), the gusts' egg (BRKWIND), fire
-/// fields (FIREFELD) and drips (DRIPS, DRIPS2). (Fires and lava bubbles loop: background anyway.)
-const BACKGROUND: [u16; 7] = [712, 59, 837, 1162, 400, 348, 653];
-
 fn start(c: &mut Ctx, sfx: u16, item: ObjId, looping: bool) -> u32 {
     let len = c.vm.sfx_ticks.get(sfx as usize).copied().unwrap_or(0);
     let until = if looping { u32::MAX } else { c.vm.ticks.saturating_add(len) };
     c.vm.sounds.retain(|&(s, i, _)| (s, i) != (sfx, item));
     c.vm.sounds.push((sfx, item, until));
-    c.vm.events.push_back(UiEvent::Sfx { sfx, item, looping, bg: BACKGROUND.contains(&c.stack.class) });
+    c.vm.events.push_back(UiEvent::Sfx { sfx, item, looping, bg: c.vm.bg(c.pid, c.stack.class) });
     0
 }
 

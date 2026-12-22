@@ -53,6 +53,13 @@ enum Body {
     Timer(u32),
 }
 
+/// Scripts whose sounds are a place's background, however they play them, and what they start:
+/// the sound markers (SFX: wind, drips), the lightning zappers (LITZAPEW, LITZAPNS), the gusts'
+/// egg (BRKWIND), fire fields (FIREFELD), drips (DRIPS, DRIPS2) and the lava's blasts (BUBLAST:
+/// its blast is FIRESPEL's, which a spell's stays loud). (Fires and lava bubbles loop:
+/// background anyway.)
+pub(crate) const BACKGROUND: [u16; 8] = [712, 59, 837, 1162, 400, 348, 653, 483];
+
 #[derive(Clone)]
 struct Proc {
     pid: Pid,
@@ -65,6 +72,8 @@ struct Proc {
     done: bool,
     /// The wait ends with this call's return value (getSliderInput).
     wake_temp: bool,
+    /// Started by a background script, or by one so started: its sounds are background too.
+    bg: bool,
 }
 
 #[derive(Clone)]

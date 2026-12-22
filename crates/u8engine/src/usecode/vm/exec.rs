@@ -281,6 +281,7 @@ impl Vm {
                     // The new process gets a copy of `this` now (it may point into our stack).
                     let this_val = self.read_ptr(pid, st, thisptr, this_size);
                     let np = self.spawn(class, off, &this_val, &args);
+                    self.inherit_bg(pid, st.class, np);
                     self.me(pid).temp = np as u32;
                     self.run_now(np, ucf, host);
                 }
@@ -300,6 +301,7 @@ impl Vm {
                     }
                     let item = self.me(pid).item;
                     let np = if np == 0 { 0 } else { self.add_proc(Some(np), Body::Uc(nst), item, 0) };
+                    self.inherit_bg(pid, st.class, np);
                     st.push2(np)?; // (the code goes on to make it wait: `spawn delay; implies`)
                     self.run_now(np, ucf, host);
                 }

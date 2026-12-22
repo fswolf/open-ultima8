@@ -582,3 +582,31 @@ fn drips_are_background_sounds() {
     }
     panic!("no drips found");
 }
+
+/// The lava's blasts (BUBLAST) are background: the blast it starts (FIRESPEL's, the one spells
+/// use too) plays its bang (0x26) under the background sounds' slider.
+#[test]
+#[ignore]
+fn the_lavas_blasts_are_background_sounds() {
+    let Some(mut g) = saved(1) else { return };
+    for map in 1..60u16 {
+        g.put_avatar(map, (0, 0, 0));
+        let Some(lava) = g.world.objects().find(|&o| g.world.get(o).is_some_and(|it| it.shape == 483)) else {
+            continue;
+        };
+        g.take_events();
+        g.trigger(lava, u8data::usecode::event::ANIM);
+        let mut bg = None;
+        for _ in 0..30 * 30 {
+            g.update(1.0 / 30.0, &Input::default());
+            for e in g.take_events() {
+                if let UiEvent::Sfx { sfx: 0x26, bg: b, .. } = e {
+                    bg = Some(b);
+                }
+            }
+        }
+        assert_eq!(bg, Some(true), "map {map}: the blast, as a background sound");
+        return;
+    }
+    panic!("no lava blasts found");
+}

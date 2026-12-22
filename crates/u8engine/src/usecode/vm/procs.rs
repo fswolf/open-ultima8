@@ -209,6 +209,7 @@ impl Vm {
             wait_for: None,
             done: false,
             wake_temp: false,
+            bg: false,
         });
         pid
     }
@@ -336,6 +337,19 @@ impl Vm {
     pub(crate) fn count_procs(&self, item: ObjId, ptype: u16) -> u32 {
         let live = self.procs.iter().filter(|p| !p.done && (item == 0 || p.item == item));
         live.filter(|p| ptype == PROC_TYPE_ALL || p.ptype == ptype).count() as u32
+    }
+
+    /// Are `pid`'s sounds background? (See [`BACKGROUND`].)
+    pub(crate) fn bg(&self, pid: Pid, class: u16) -> bool {
+        BACKGROUND.contains(&class) || self.procs.iter().any(|p| p.pid == pid && p.bg)
+    }
+
+    /// `child` was started by `pid`, running `class`: background if that is.
+    pub(super) fn inherit_bg(&mut self, pid: Pid, class: u16, child: Pid) {
+        let bg = self.bg(pid, class);
+        if let Some(p) = self.procs.iter_mut().find(|p| p.pid == child) {
+            p.bg = bg;
+        }
     }
 
     pub(super) fn me(&mut self, pid: Pid) -> &mut Proc {
