@@ -115,7 +115,7 @@ impl LightMap {
         Self { pipeline, layout, ubuf, lights: lights_buffer(device, 64), format, boxes }
     }
 
-    /// Paint `lights` (world x, y, z, reach, colour, a wall's face: see `u8view::draw`) into `out` (`size`
+    /// Paint `lights` (world x, y, z, pool radius, colour, a wall's face: see `u8view::draw`) into `out` (`size`
     /// big, cleared first) over the world frame whose pixels' `ids` index `boxes` (see
     /// `u8render::Painter`), drawn with its top left at game-screen `cam`, `scale` canvas pixels
     /// to a game pixel.
@@ -250,10 +250,11 @@ fn lights_buffer(device: &wgpu::Device, n: usize) -> wgpu::Buffer {
 
 #[cfg(test)]
 mod tests {
-    /// On a real GPU (skipped without one), over a floor at height 48 (left) and a roof at 200
-    /// (right): a light 12 over the floor lights it round itself, fading, and nothing past its
-    /// reach; two add up; a light under the roof doesn't light its top, one above it does;
-    /// nor what's behind a wall it's against; what glows by itself is left alone.
+    /// On a real GPU (skipped without one), over a floor at height 48 (left) and a roof at 100
+    /// (right): a light 12 over the floor lights it round itself on the screen, fading, and
+    /// nothing past its radius; two add up; a light under the roof doesn't light its top, one
+    /// above it does; nor what's behind a wall it's against, nor what's far off in the world
+    /// though it shows near; what glows by itself is left alone.
     #[test]
     fn lights_light_what_they_reach_and_face() {
         let inst = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -276,7 +277,7 @@ mod tests {
             })
             .collect();
         let boxes =
-            [[0.0, 0.0, 48.0, 0.0, 4000.0, 4000.0, 48.0, 0.0], [0.0, 0.0, 200.0, 0.0, 4000.0, 4000.0, 200.0, 0.0]];
+            [[0.0, 0.0, 48.0, 0.0, 4000.0, 4000.0, 48.0, 0.0], [0.0, 0.0, 100.0, 0.0, 4000.0, 4000.0, 100.0, 0.0]];
         let ids_tex = super::ids_texture(&device, w, h);
         let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
         let at = |t| wgpu::TexelCopyTextureInfo {
@@ -294,9 +295,9 @@ mod tests {
         );
         let out = super::texture(&device, w, h, format);
         let mut map = super::LightMap::new(&device, format);
-        // A light at (2000, 2000, 60), 12 over the floor; the floor under it is game-screen
-        // (0, 452), pixel (20, 16) with this camera.
-        let cam = (-20.0, 436.0);
+        // A light at (2000, 2000, 60), 12 over the floor: game-screen (0, 440), pixel (20, 16)
+        // with this camera (the floor there is 66 off in the world).
+        let cam = (-20.0, 424.0);
         let light = |z: f32, reach: f32| [2000.0, 2000.0, z, reach, 1.0, 0.5, 0.25, 0.0, 0.0, 0.0, -1e9, 0.0];
         let read = |lights: &[[f32; 12]], map: &mut super::LightMap| {
             let mut enc = device.create_command_encoder(&Default::default());
@@ -327,21 +328,23 @@ mod tests {
                 let o = ((y * w + x) * 8) as usize;
                 f16(u16::from_le_bytes([v[o], v[o + 1]]))
             };
-            [red(20, 16), red(26, 16), red(38, 16), red(56, 16), red(0, 16)]
+            [red(20, 16), red(26, 16), red(41, 16), red(56, 16), red(0, 16)]
         };
-        let [mid, edge, past, _, glow] = read(&[light(60.0, 40.0)], &mut map);
+        let [mid, edge, past, _, glow] = read(&[light(60.0, 20.0)], &mut map);
         assert!(mid > 0.8 && edge > 0.0 && edge < mid && past == 0.0, "{mid} {edge} {past}");
         assert_eq!(glow, 0.0, "what glows is left as drawn");
-        let [two, ..] = read(&[light(60.0, 40.0), light(60.0, 40.0)], &mut map);
+        let [two, ..] = read(&[light(60.0, 20.0), light(60.0, 20.0)], &mut map);
         assert!((two - 2.0 * mid).abs() < 0.01, "lights add: {two} {mid}");
-        let [_, _, _, under, _] = read(&[light(60.0, 1200.0)], &mut map);
+        let [_, _, _, under, _] = read(&[light(60.0, 80.0)], &mut map);
         assert_eq!(under, 0.0, "a roof's top isn't lit from under it");
-        let [_, _, _, over, _] = read(&[light(260.0, 1200.0)], &mut map);
+        let [_, _, _, over, _] = read(&[light(130.0, 80.0)], &mut map);
         assert!(over > 0.0, "but from over it");
-        let mut behind = light(60.0, 40.0);
+        let mut behind = light(60.0, 20.0);
         behind[8..11].copy_from_slice(&[1.0, 0.0, 2100.0]);
         let [walled, ..] = read(&[behind], &mut map);
         assert_eq!(walled, 0.0, "not through the wall it's against");
+        let [near_far, ..] = read(&[light(60.0, 15.0)], &mut map);
+        assert_eq!(near_far, 0.0, "the floor under the pool's middle is 66 off: past 4 × 15");
     }
 
     /// A half float's value (enough for the test: normal numbers and zero).

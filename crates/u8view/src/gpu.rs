@@ -40,7 +40,7 @@ pub struct Place {
 }
 
 /// Enhanced lighting over the world: how bright it is away from any light (1: as drawn); its
-/// lights, as many as there are (where in the world, reach in world units, colour times
+/// lights, as many as there are (where in the world, pool radius in game pixels, colour times
 /// strength, the face of a wall it's against: see `u8render::Light::wall`); the boxes of the
 /// things drawn (see `u8render::Painter::boxes`); and where the world frame's top left is
 /// (game-screen pixels) and its canvas pixels to a game pixel.

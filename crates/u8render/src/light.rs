@@ -3,13 +3,14 @@
 //! each pixel the box of the thing drawn there; the presenter works out the world point each
 //! pixel shows ([`on_box`]) and lights it by its distance from each light and the way it faces.
 
-/// A light: where it is in the world (world units), how far it reaches (world units), its
+/// A light: where it is in the world (world units), its pool's radius on the screen (game
+/// pixels; it lights nothing further off in the world than [`WORLD_PER_PIXEL`] times that), its
 /// colour, whether it's a flame (flickers), and what gives it (each flame flickers in its own
 /// time).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Light {
     pub at: [f32; 3],
-    pub reach: f32,
+    pub r: f32,
     pub rgb: [f32; 3],
     pub flame: bool,
     pub id: u32,
@@ -26,13 +27,13 @@ const LAVA: [f32; 3] = [1.0, 0.38, 0.12];
 const BLUE: [f32; 3] = [0.45, 0.55, 1.0];
 const RUBY: [f32; 3] = [0.8, 0.12, 0.1];
 
-/// The furthest any light reaches (game pixels across the ground, see [`WORLD_PER_PIXEL`]).
+/// The widest any light's pool is (game pixels).
 pub const REACH: i32 = 130;
 
-/// A light's reach in world units per game pixel of [`of`]'s: a pool on the ground as wide on
-/// the screen as that many pixels each side (a world unit across the view is at most √2 / 4 of
-/// a pixel), and as far again up a wall.
-pub const WORLD_PER_PIXEL: f32 = 2.8;
+/// How far off in the world a light still lights things, per game pixel of its pool's radius:
+/// what shows inside the pool but lies far behind or below the light (the ground behind a lamp
+/// post, the street under a balcony) stays dark. Mirrored in `lightmap.wgsl`.
+pub const WORLD_PER_PIXEL: f32 = 4.0;
 
 /// A light stands at least this far over its base (world units), so what lies level with it
 /// (the shore round lava, the floor round a fire) faces it.

@@ -383,7 +383,7 @@ impl App {
                 let p = t * 7.0 + l.id as f32 * 1.7;
                 let k = glow * if l.flame { 0.9 + 0.06 * p.sin() + 0.04 * (p * 2.3).sin() } else { 1.0 };
                 let [nx, ny, d] = l.wall.unwrap_or([0.0, 0.0, -1e9]);
-                [l.at[0], l.at[1], l.at[2], l.reach, l.rgb[0] * k, l.rgb[1] * k, l.rgb[2] * k, 0.0, nx, ny, d, 0.0]
+                [l.at[0], l.at[1], l.at[2], l.r, l.rgb[0] * k, l.rgb[1] * k, l.rgb[2] * k, 0.0, nx, ny, d, 0.0]
             })
             .collect();
         (ambient, lights)

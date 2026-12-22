@@ -1,9 +1,10 @@
 // Enhanced lighting's light map (see gpu/lightmap.rs): each light painted once, adding its
 // light into a picture the world frame's size; the presenter then multiplies the world by it.
-// Each pixel knows the box of the thing drawn there (`ids`, `boxes`), so the world point it
-// shows is worked out (as u8render's light::on_box) and lit by its distance from the light, and
-// only if it faces the light: a roof's top isn't lit by a lamp under its eaves, nor a walkway's
-// floor by a lamp below it.
+// Each light is a soft round pool on the screen, as the first enhanced lighting drew it; but each
+// pixel knows the box of the thing drawn there (`ids`, `boxes`), so the world point it shows is
+// worked out (as u8render's light::on_box) and the pool lights it only if it's near the light
+// in the world and faces it: a roof's top isn't lit by a lamp under its eaves, nor a walkway's
+// floor by a lamp below it, nor ground far behind a lamp that shows just over it.
 struct U { size: vec2<f32>, cam: vec2<f32>, scale: f32, pad0: f32, pad1: vec2<f32> };
 // 1 + an index into `boxes` (0: nothing drawn there); the top bit: it glows by itself.
 @group(0) @binding(0) var ids: texture_2d<u32>;
@@ -11,7 +12,7 @@ struct U { size: vec2<f32>, cam: vec2<f32>, scale: f32, pad0: f32, pad1: vec2<f3
 // Two texels a box: low x, y, z, then high x, y, z (world units), row by row.
 @group(0) @binding(2) var boxes: texture_2d<f32>;
 
-// a: where the light is in the world, its reach (world units); b: its colour times strength;
+// a: where the light is in the world, its pool's radius (game pixels); b: its colour times strength;
 // c: the face of a wall it's against (nx, ny, d: it lights only where nx x + ny y >= d).
 struct V {
     @builtin(position) pos: vec4<f32>,
@@ -30,10 +31,8 @@ fn screen(p: vec3<f32>) -> vec2<f32> {
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, 1.0),
         vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
     );
-    // (A reach R spans at most R √2 / 4 game pixels across the screen and R up and down it.)
     let mid = (screen(a.xyz) - u.cam) * u.scale;
-    let half = vec2<f32>(a.w * 0.36, a.w * 1.02) * u.scale + 1.0;
-    let p = mid + corner[i] * half;
+    let p = mid + corner[i] * (a.w * u.scale + 1.0);
     var o: V;
     o.pos = vec4<f32>(p.x / u.size.x * 2.0 - 1.0, 1.0 - p.y / u.size.y * 2.0, 0.0, 1.0);
     o.a = a;
@@ -80,9 +79,14 @@ fn screen(p: vec3<f32>) -> vec2<f32> {
     if (dot(v.c.xy, p.xy) < v.c.z - 4.0) {
         discard;
     }
+    // The pool round the light on the screen; nothing further off in the world than u8render's
+    // light::WORLD_PER_PIXEL world units a pixel of its radius.
+    let r = max(v.a.w * u.scale, 1.0);
+    let s = v.pos.xy - (screen(l) - u.cam) * u.scale;
+    let f = 1.0 - dot(s, s) / (r * r);
     let d = l - p;
-    let f = 1.0 - dot(d, d) / max(v.a.w * v.a.w, 1.0);
-    if (f <= 0.0 || facing <= 0.0) {
+    let far = dot(d, d) > (v.a.w * 4.0) * (v.a.w * 4.0);
+    if (f <= 0.0 || facing <= 0.0 || far) {
         discard;
     }
     return vec4<f32>(v.b.rgb * f * f * facing, 0.0);

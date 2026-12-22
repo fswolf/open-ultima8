@@ -680,14 +680,12 @@ impl Painter {
             }
         }
         // The lights: those in view, and those just outside whose glow reaches in (so it doesn't
-        // pop in when they come into view: a world reach R spans at most R √2 / 4 game pixels
-        // across the screen, and R up and down it).
+        // pop in when they come into view).
         if !opts.lights {
             return;
         }
-        let reach = crate::light::REACH as f32 * crate::light::WORLD_PER_PIXEL;
-        let (mx, my) = ((reach * 0.36) as i32, reach as i32 + 8);
-        for i in self.in_view(gd, world, [view[0] - mx, view[1] - my, view[2] + 2 * mx, view[3] + 2 * my], opts) {
+        let m = crate::light::REACH; // (game pixels, as `view`)
+        for i in self.in_view(gd, world, [view[0] - m, view[1] - m, view[2] + 2 * m, view[3] + 2 * m], opts) {
             let it = &world.entry(i).it;
             let Some((r, rgb, flame, down)) = crate::light::of(it.shape, it.frame) else { continue };
             if unseen(world, i) && !opts.editor {
@@ -703,9 +701,8 @@ impl Painter {
             let base = crate::light::to_screen(mid).1 - cam.1 as f32;
             let up = ((base * s as f32 - y) / s as f32).max(crate::light::LIFT);
             let at = [mid[0], mid[1], lo[2] + up];
-            let reach = r * crate::light::WORLD_PER_PIXEL;
             let wall = crate::light::wall_behind((lo, hi), &self.boxes);
-            self.lights.push(crate::Light { at, reach, rgb, flame, id: world.id(i) as u32, wall });
+            self.lights.push(crate::Light { at, r, rgb, flame, id: world.id(i) as u32, wall });
         }
     }
 
