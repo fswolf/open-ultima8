@@ -440,7 +440,10 @@ impl App {
                 return; // (nothing to do with it but type or step it)
             }
             if let Some(v) = self.cheat_number(c) {
-                self.set_cheat_number(c, (v as i64 + d as i64).clamp(0, most(c) as i64) as u32);
+                let (v, top) = (v as i64 + d as i64, most(c) as i64);
+                // (The NPC number goes round: back from 0 is the last one.)
+                let v = if c == Npc { v.rem_euclid(top + 1) } else { v.clamp(0, top) };
+                self.set_cheat_number(c, v as u32);
             }
             return;
         }
@@ -747,7 +750,7 @@ mod tests {
     }
 
     /// The panel opens only with cheats on; numbers are typed into rows (and stop at their
-    /// most); Enter on a row does it: to NPC 32 (Beren) goes there.
+    /// most; the NPC number steps round); Enter on a row does it: to NPC 32 (Beren) goes there.
     #[test]
     #[ignore]
     fn the_cheat_panel_types_numbers_and_teleports() {
@@ -769,6 +772,10 @@ mod tests {
         assert_eq!(a.cheat.npc, 22);
         keys(&mut a, &[K::ArrowRight, K::ArrowRight, K::ArrowLeft]);
         assert_eq!(a.cheat.npc, 23);
+        keys(&mut a, &[K::Backspace, K::Backspace, K::ArrowLeft]);
+        assert_eq!(a.cheat.npc, 255, "back from 0 goes round to the last");
+        keys(&mut a, &[K::ArrowRight]);
+        assert_eq!(a.cheat.npc, 0, "and on from the last to 0");
         keys(&mut a, &[K::Backspace, K::Backspace, K::Digit3, K::Digit2, K::ArrowDown, K::Enter]);
         assert!(a.panel.is_none(), "gone, with the Avatar");
         let (map, at) = a.game.whereabouts(32).unwrap();
