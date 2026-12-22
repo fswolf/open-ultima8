@@ -242,10 +242,9 @@ impl App {
         let eye = ears(&self.game);
         let a = self.audio.as_mut()?;
         match e {
-            UiEvent::Sfx { sfx, item, looping } => {
+            UiEvent::Sfx { sfx, item, looping, bg } => {
                 let at = (*item != 0).then(|| sound_place(&self.game.world, self.view.cam, eye, *item)).flatten();
-                let bg = self.game.world.get(*item).is_some_and(|it| BACKGROUND.contains(&it.shape));
-                a.sfx(*sfx, *item, *looping, bg, at)
+                a.sfx(*sfx, *item, *looping, *bg, at)
             }
             UiEvent::Step { sfx, item, run } => {
                 let at = sound_place(&self.game.world, self.view.cam, eye, *item);
@@ -359,11 +358,6 @@ impl App {
 /// The original's sound marker (usecode class SFX): a place's own sounds, wind and the like.
 #[cfg(feature = "audio")]
 const SFX_MARKER: u32 = 712;
-/// Things whose sounds are background sounds, at that level (audio.rs AMBIENT): the sound markers
-/// (the wind on the docks, drips) and the lightning zappers (LITZAPEW, LITZAPNS: Mythran's back
-/// rooms). Ryan: far too loud as other effects.
-#[cfg(feature = "audio")]
-const BACKGROUND: [u32; 3] = [SFX_MARKER, 59, 837];
 
 /// How loud a thing's sound is `d2` (the distance squared, world units) from the camera's spot
 /// (DSFXMAN.C GetVolumeByDistance): full under 10, then a step down at 50 and every 50 to 650,

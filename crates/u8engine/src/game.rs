@@ -437,7 +437,7 @@ impl Game {
 
     /// Play sound `sfx` (from `item`, 0 for none).
     pub(crate) fn sfx(&mut self, sfx: u16, item: ObjId) {
-        self.ui_event(UiEvent::Sfx { sfx, item, looping: false });
+        self.ui_event(UiEvent::Sfx { sfx, item, looping: false, bg: false });
     }
 
     /// One game tick: eggs, the fast area (a few times a second), then scripts.

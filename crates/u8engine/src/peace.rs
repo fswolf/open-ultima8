@@ -119,7 +119,7 @@ impl Game {
             self.call_intrinsic(0xE1, &[]); // lightningBolt
             let sfx = THUNDER[self.world.roll(3) as usize];
             if let Some(vm) = self.vm() {
-                vm.events.push_back(UiEvent::Sfx { sfx, item: AVATAR, looping: false });
+                vm.events.push_back(UiEvent::Sfx { sfx, item: AVATAR, looping: false, bg: false });
             }
         }
     }

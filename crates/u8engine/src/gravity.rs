@@ -289,7 +289,7 @@ impl Game {
         self.start_sprite(pid, shape, (first, last), 1, 1, (it.x, it.y, it.z));
         let sfx = BLAST_SFX[self.world.roll(2) as usize];
         if let Some(s) = &mut self.scripts {
-            s.vm.events.push_back(crate::usecode::UiEvent::Sfx { sfx, item: 0, looping: false });
+            s.vm.events.push_back(crate::usecode::UiEvent::Sfx { sfx, item: 0, looping: false, bg: false });
         }
         if destroy {
             self.world.destroy(&self.data, id);

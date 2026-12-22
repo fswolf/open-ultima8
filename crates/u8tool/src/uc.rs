@@ -160,7 +160,7 @@ fn run_event(a: &Args, gd: &GameData, uc: &Usecode, flags: Option<&[u8]>) -> Res
                 UiEvent::Bark { item, text, .. } => say!("[t{t}] {item} says: {text}"),
                 UiEvent::Read { kind, text, .. } => say!("[t{t}] read {kind:?}: {text}"),
                 UiEvent::Music(n) => say!("[t{t}] music {n}"),
-                UiEvent::Sfx { sfx, item, looping } => {
+                UiEvent::Sfx { sfx, item, looping, .. } => {
                     say!("[t{t}] sfx {sfx} at {item}{}", if *looping { " (loop)" } else { "" })
                 }
                 UiEvent::Step { .. } => {} // (footsteps: too many to list)
@@ -306,7 +306,7 @@ fn live(a: &Args) -> Result<()> {
                 UiEvent::Ask { options, .. } => say!("[t{t}] ask {options:?}"),
                 UiEvent::Read { kind, text, .. } => say!("[t{t}] read {kind:?}: {}", text.trim()),
                 UiEvent::Music(n) => say!("[t{t}] music {n}"),
-                UiEvent::Sfx { sfx, item, looping } => {
+                UiEvent::Sfx { sfx, item, looping, .. } => {
                     say!("[t{t}] {}sfx {sfx} at {item}", if *looping { "ambient " } else { "" })
                 }
                 UiEvent::StopSfx { sfx, item } => say!("[t{t}] stop sfx {sfx} at {item:?}"),

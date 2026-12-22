@@ -42,11 +42,13 @@ pub enum UiEvent {
     },
     /// Play MUSIC.FLX entry n (0 = stop).
     Music(u8),
-    /// Play effect `sfx` (at `item`'s position if non-zero); `looping` until stopped.
+    /// Play effect `sfx` (at `item`'s position if non-zero); `looping` until stopped; `bg`: one
+    /// of a place's background sounds (the host plays those at the player's ambient level).
     Sfx {
         sfx: u16,
         item: ObjId,
         looping: bool,
+        bg: bool,
     },
     /// A footstep (`sfx`, by what `item` stands on), walking or running (ANIMCALL.C): the host
     /// plays it quieter, or not at all if the player turned them off.

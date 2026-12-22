@@ -123,7 +123,7 @@ fn sound_and_music_calls() {
     call(&mut g, 0xBB, "MusicProcess::playMusic", &[0x85, 0]);
     call(&mut g, 0xF8, "MusicProcess::stopMusic", &[]);
     let ev: Vec<_> = g.take_events();
-    assert!(matches!(ev[0], UiEvent::Sfx { sfx: 5, item: 0, looping: false }));
+    assert!(matches!(ev[0], UiEvent::Sfx { sfx: 5, item: 0, looping: false, bg: false }), "not a background sound");
     assert!(matches!(ev[1], UiEvent::StopSfx { sfx: 5, item: Some(0) }), "only the one played without an item");
     assert!(matches!(ev[2], UiEvent::Music(5)), "the top bit isn't part of the track");
     assert!(matches!(ev[3], UiEvent::Music(0)));
@@ -548,4 +548,37 @@ fn the_wrong_lever_sends_fire_balls() {
     assert_eq!(count(&g, 261, |f| (1..=3).contains(&f)), 15, "each with three flames");
     (0..60).for_each(|_| _ = g.update(1.0 / 30.0, &Input::default()));
     assert!(g.stats.get(AVATAR).unwrap().hp < hp, "they find him");
+}
+
+/// A drip's sound (DRIPS' anim) is a background sound, played at the player's ambient level,
+/// though its script plays it as any other effect.
+#[test]
+#[ignore]
+fn drips_are_background_sounds() {
+    let Some(mut g) = saved(1) else { return };
+    for map in 1..60u16 {
+        g.put_avatar(map, (0, 0, 0));
+        let Some(drip) = g.world.objects().find(|&o| g.world.get(o).is_some_and(|it| [348, 653].contains(&it.shape)))
+        else {
+            continue;
+        };
+        // (It drips as it turns to frame 10.)
+        let mut it = g.world.get(drip).unwrap();
+        it.frame = 9;
+        g.world.set(&g.data, drip, it);
+        g.take_events();
+        g.trigger(drip, u8data::usecode::event::ANIM);
+        let mut bg = None;
+        for _ in 0..60 {
+            g.update(1.0 / 30.0, &Input::default());
+            for e in g.take_events() {
+                if let UiEvent::Sfx { sfx: 0xa3, bg: b, .. } = e {
+                    bg = Some(b);
+                }
+            }
+        }
+        assert_eq!(bg, Some(true), "map {map}: the drip, as a background sound");
+        return;
+    }
+    panic!("no drips found");
 }

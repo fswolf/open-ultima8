@@ -196,7 +196,12 @@ impl Game {
             self.avatar.as_mut().map(Avatar::parry);
             let sfx = if damage > 0 { 50 + self.world.roll(2) } else { 20 + self.world.roll(3) };
             if let Some(sc) = &mut self.scripts {
-                sc.vm.events.push_back(crate::usecode::UiEvent::Sfx { sfx: sfx as u16, item: AVATAR, looping: false });
+                sc.vm.events.push_back(crate::usecode::UiEvent::Sfx {
+                    sfx: sfx as u16,
+                    item: AVATAR,
+                    looping: false,
+                    bg: false,
+                });
             }
         } else if damage > 0 {
             match target {
