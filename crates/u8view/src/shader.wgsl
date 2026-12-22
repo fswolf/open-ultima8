@@ -14,9 +14,8 @@ struct U {
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var<uniform> u: U;
-// Each world-frame pixel's id (u8render's Painter::ids): its top bit set where what's drawn
-// glows by itself.
-@group(0) @binding(3) var ids: texture_2d<u32>;
+// Each world-frame pixel: 1 where what's drawn glows by itself (u8render's Painter::glow).
+@group(0) @binding(3) var glow_at: texture_2d<u32>;
 // The lights' pools, added up (lightmap.wgsl), the world frame's size.
 @group(0) @binding(4) var light: texture_2d<f32>;
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -152,15 +151,16 @@ fn inverted_row(i: i32) -> i32 {
     }
     // Premultiplied: back to straight colour for the fade and gamma.
     var c = s.rgb / max(s.a, 1e-4);
-    // Enhanced lighting: darker by the hour, lit by the light map (each light on what's near it
-    // in the world and faces it); lava and flames keep their daytime look (by day and with no
-    // strength, all is as drawn).
-    let p = clamp(vec2<i32>(t / u.lit.z), vec2<i32>(0), vec2<i32>(textureDimensions(ids)) - 1);
-    if ((u.lit.x < 0.999 || u.lit.y > 0.5) && textureLoad(ids, p, 0).r < 0x80000000u) {
+    // Enhanced lighting: darker by the hour, lit by the light map (the lights' soft round
+    // pools, read smoothly between its texels); lava and flames keep their daytime look (by day
+    // and with no strength, all is as drawn).
+    let q = t / u.lit.z;
+    let p = clamp(vec2<i32>(q), vec2<i32>(0), vec2<i32>(textureDimensions(glow_at)) - 1);
+    if ((u.lit.x < 0.999 || u.lit.y > 0.5) && textureLoad(glow_at, p, 0).r == 0u) {
         // (No lights: none painted this frame, so the map isn't read.)
         var glow = vec3<f32>(0.0);
         if (u.lit.y > 0.5) {
-            glow = textureLoad(light, min(p, vec2<i32>(textureDimensions(light)) - 1), 0).rgb;
+            glow = textureSampleLevel(light, smp, q / vec2<f32>(textureDimensions(light)), 0.0).rgb;
         }
         c = min(c * (vec3<f32>(u.lit.x) + glow), vec3<f32>(1.0));
     }

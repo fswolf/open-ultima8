@@ -182,7 +182,7 @@ impl App {
         self.overlay = px;
         let gpu = self.gpu.as_mut().unwrap();
         gpu.upload(gpu::Layer::World, &self.buf, bw, bh);
-        gpu.upload_ids(&self.painter.ids);
+        gpu.upload_glow(&self.painter.glow);
         if used {
             gpu.upload(gpu::Layer::Overlay, &self.overlay, ow, oh);
         }
@@ -346,27 +346,19 @@ impl App {
         // (At the scale it was last drawn at: the window's while a book is open, so its type is crisp.)
         let overlay = gpu::Place { k: self.overlay_ss as f32 / s as f32, off: (0.0, 0.0), filter: gpu::Filter::Sharp };
         let (ambient, lights) = self.lighting();
-        let view = self.painter_view();
         self.gpu.as_mut().unwrap().present(
             [Some(world), self.overlay_shown.then_some(overlay)],
             self.view.gamma,
             self.view.colour_fix,
             self.game.scripts.as_ref().map_or(u8engine::fade::Fade::default().rows(), |s| s.vm.fade.rows()),
             self.game.scripts.as_ref().map_or(0, |s| s.vm.inverter.state),
-            gpu::Lit { ambient, lights: &lights, boxes: &self.painter.boxes, view },
+            gpu::Lit { ambient, lights: &lights },
         );
-    }
-
-    /// Where the last world frame was drawn from: its top left (game-screen pixels) and its
-    /// canvas pixels to a game pixel (see [`gpu::Lit`]).
-    fn painter_view(&self) -> ((f32, f32), f32) {
-        let ((x, y), s) = self.painter.view;
-        ((x as f32, y as f32), s as f32)
     }
 
     /// Enhanced lighting now: how bright the world is away from lights, and its lights (see
     /// [`gpu::Lit`]). Off: as drawn.
-    fn lighting(&self) -> (f32, Vec<[f32; 12]>) {
+    fn lighting(&self) -> (f32, Vec<[f32; 8]>) {
         if !self.view.lighting {
             return (1.0, vec![]);
         }
@@ -382,8 +374,7 @@ impl App {
                 // Flames flicker, each in its own time.
                 let p = t * 7.0 + l.id as f32 * 1.7;
                 let k = glow * if l.flame { 0.9 + 0.06 * p.sin() + 0.04 * (p * 2.3).sin() } else { 1.0 };
-                let [nx, ny, d] = l.wall.unwrap_or([0.0, 0.0, -1e9]);
-                [l.at[0], l.at[1], l.at[2], l.r, l.rgb[0] * k, l.rgb[1] * k, l.rgb[2] * k, 0.0, nx, ny, d, 0.0]
+                [l.x, l.y, l.r, 0.0, l.rgb[0] * k, l.rgb[1] * k, l.rgb[2] * k, 0.0]
             })
             .collect();
         (ambient, lights)

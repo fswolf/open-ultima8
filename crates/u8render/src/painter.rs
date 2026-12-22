@@ -462,15 +462,11 @@ pub struct Painter {
     grid: HashMap<(i32, i32), Vec<usize>>,
     bounds: [i32; 4],
     hidden: Hidden,
-    /// With lights: the lights in and about the last [`Painter::draw`]'s view (in the world).
+    /// With lights: the lights in and about the last [`Painter::draw`]'s view (canvas pixels).
     pub lights: Vec<crate::Light>,
-    /// With lights: what each canvas pixel shows, as 1 + its index in [`Painter::boxes`] (0:
-    /// nothing), and the top bit set if it glows by itself (lava, flames).
-    pub ids: Vec<u32>,
-    /// The boxes of the things drawn (world units: low x, y, z, 0, then high x, y, z, 0).
-    pub boxes: Vec<[f32; 8]>,
-    /// The last frame's camera (game pixels at the canvas's top left) and scale.
-    pub view: ((i32, i32), i32),
+    /// With lights: 1 for each canvas pixel showing something that glows by itself (lava,
+    /// flames: the presenter leaves those as drawn), else 0.
+    pub glow: Vec<u8>,
 }
 
 impl Default for Painter {
@@ -488,9 +484,7 @@ impl Painter {
             bounds: [0; 4],
             hidden: Hidden::default(),
             lights: vec![],
-            ids: vec![],
-            boxes: vec![],
-            view: ((0, 0), 1),
+            glow: vec![],
         }
     }
 
@@ -646,10 +640,9 @@ impl Painter {
         cache.begin_frame();
         canvas.fill([0, 0, 0, 255]);
         self.lights.clear();
-        (self.view, self.boxes) = ((cam, s), vec![]);
-        self.ids.clear();
+        self.glow.clear();
         if opts.lights {
-            self.ids.resize((canvas.w * canvas.h) as usize, 0);
+            self.glow.resize((canvas.w * canvas.h) as usize, 0);
         }
         let vis = self.in_view(gd, world, view, opts);
         for i in self.sort(gd, world, &vis) {
@@ -663,18 +656,16 @@ impl Painter {
                 false => canvas.blit(sp, x, y),
             };
             draw(canvas, &sp, px - sp.xoff, py - sp.yoff);
-            let mut tag = 0;
-            if opts.lights && !ghost {
-                let (lo, hi) = world_box(world, i);
-                self.boxes.push([lo[0], lo[1], lo[2], 0.0, hi[0], hi[1], hi[2], 0.0]);
-                tag = self.boxes.len() as u32 | (crate::light::glows(it.shape, it.frame) as u32) << 31;
-                mark(&mut self.ids, canvas.w, &sp, px - sp.xoff, py - sp.yoff, tag);
+            // (What's drawn over a glowing thing hides its glow; something unseen doesn't.)
+            let (lit, glows) = (opts.lights && !ghost, crate::light::glows(it.shape, it.frame) as u8);
+            if lit {
+                mark(&mut self.glow, canvas.w, &sp, px - sp.xoff, py - sp.yoff, glows);
             }
             if let Some(o) = world.overlay(world.id(i)) {
                 if let Some(wp) = cache.get(gd, o.shape, o.frame, o.flip) {
                     draw(canvas, &wp, px + o.dx * s - wp.xoff, py + o.dy * s - wp.yoff);
-                    if tag != 0 {
-                        mark(&mut self.ids, canvas.w, &wp, px + o.dx * s - wp.xoff, py + o.dy * s - wp.yoff, tag);
+                    if lit {
+                        mark(&mut self.glow, canvas.w, &wp, px + o.dx * s - wp.xoff, py + o.dy * s - wp.yoff, glows);
                     }
                 }
             }
@@ -692,17 +683,9 @@ impl Painter {
                 continue;
             }
             let Some(sp) = cache.get(gd, it.shape, it.frame, it.flags & FLIPPED != 0) else { continue };
-            let (_, py) = drawn_at(world, i, s, cam);
-            // (Over the middle of its footprint, as high as its sprite shows the light above that,
-            // and at least a little over its base, so what lies level with it is lit too.)
-            let y = (py - sp.yoff) as f32 + sp.h as f32 * down;
-            let (lo, hi) = world_box(world, i);
-            let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, lo[2]];
-            let base = crate::light::to_screen(mid).1 - cam.1 as f32;
-            let up = ((base * s as f32 - y) / s as f32).max(crate::light::LIFT);
-            let at = [mid[0], mid[1], lo[2] + up];
-            let wall = crate::light::wall_behind((lo, hi), &self.boxes);
-            self.lights.push(crate::Light { at, r, rgb, flame, id: world.id(i) as u32, wall });
+            let (px, py) = drawn_at(world, i, s, cam);
+            let (x, y) = ((px - sp.xoff) as f32 + sp.w as f32 / 2.0, (py - sp.yoff) as f32 + sp.h as f32 * down);
+            self.lights.push(crate::Light { x, y, r: r * s as f32, rgb, flame, id: world.id(i) as u32 });
         }
     }
 
@@ -761,18 +744,9 @@ impl Painter {
     }
 }
 
-/// Entry `i`'s box in the world as it's drawn (an actor where it's shown between steps).
-fn world_box(world: &World, i: usize) -> ([f32; 3], [f32; 3]) {
-    let (b, e) = (world.entry(i).bounds(), world.entry(i));
-    let (lx, ly, lz) = if e.traits.actor { world.lag(world.id(i)) } else { (0, 0, 0) };
-    let lo = [b.x0 + lx, b.y0 + ly, b.z0 + lz].map(|v| v as f32);
-    let hi = [b.x1 + lx, b.y1 + ly, b.z1 + lz].map(|v| v as f32);
-    (lo, hi)
-}
-
 /// Tag the pixels `sp` covers at (x, y) on a canvas `w` wide (the opaque ones, and those more
 /// than half covered: what shows).
-fn mark(tags: &mut [u32], w: u32, sp: &crate::Sprite, x: i32, y: i32, tag: u32) {
+fn mark(tags: &mut [u8], w: u32, sp: &crate::Sprite, x: i32, y: i32, tag: u8) {
     let (w, h) = (w as i32, (tags.len() / w.max(1) as usize) as i32);
     let row = |r: u32| (0..h).contains(&(y + r as i32)).then(|| ((y + r as i32) * w) as usize);
     for &(r, a, b) in &sp.runs {
