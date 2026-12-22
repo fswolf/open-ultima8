@@ -21,6 +21,8 @@ const LAMP: [f32; 3] = [1.0, 0.88, 0.58];
 const LAVA: [f32; 3] = [1.0, 0.38, 0.12];
 const BLUE: [f32; 3] = [0.45, 0.55, 1.0];
 const RUBY: [f32; 3] = [0.8, 0.12, 0.1];
+const SPARK_RED: [f32; 3] = [0.9, 0.2, 0.2];
+const SPARK_GOLD: [f32; 3] = [0.75, 0.8, 0.35];
 
 /// The widest any light's pool is (game pixels).
 pub const REACH: i32 = 130;
@@ -54,6 +56,11 @@ pub fn of(shape: u32, frame: u32) -> Option<(f32, [f32; 3], bool, f32)> {
         (230 | 569, _) => (40.0, FIRE, true, 0.6),
         (260, 4) => (60.0, FIRE, true, 0.5),
         (703, 2..) => (100.0, BLUE, false, 0.5),
+        // The glitter of magic (healing, Restoration, the Blackrock stones, Mordea's match):
+        // blue, red and yellow-green twinkles.
+        (587, 0..=9) => (40.0, BLUE, true, 0.5),
+        (587, 10..=19) => (40.0, SPARK_RED, true, 0.5),
+        (587, 20..=29) => (40.0, SPARK_GOLD, true, 0.5),
         _ => return None,
     })
 }
@@ -103,6 +110,12 @@ mod tests {
             super::glows(479, 4) && super::glows(603, 0) && super::glows(755, 8),
             "lava's edges, bubbles, the rock"
         );
+        let spark = |f| super::of(587, f).map(|l| l.1);
+        assert_eq!(
+            (spark(3), spark(13), spark(23)),
+            (Some(super::BLUE), Some(super::SPARK_RED), Some(super::SPARK_GOLD))
+        );
+        assert!(super::glows(587, 0) && super::glows(587, 29), "magic's glitter");
     }
 
     /// Of lava, the hot pixels glow (orange, yellow, red), not stone or the near-black cracks.
