@@ -659,13 +659,22 @@ impl Painter {
             // (What's drawn over a glowing thing hides its glow; something unseen doesn't.)
             let (lit, glows) = (opts.lights && !ghost, crate::light::glows(it.shape, it.frame) as u8);
             if lit {
-                mark(&mut self.glow, canvas.w, &sp, px - sp.xoff, py - sp.yoff, glows);
+                let hot = crate::light::lava(it.shape);
+                mark(&mut self.glow, canvas.w, &sp, px - sp.xoff, py - sp.yoff, glows, hot);
             }
             if let Some(o) = world.overlay(world.id(i)) {
                 if let Some(wp) = cache.get(gd, o.shape, o.frame, o.flip) {
                     draw(canvas, &wp, px + o.dx * s - wp.xoff, py + o.dy * s - wp.yoff);
                     if lit {
-                        mark(&mut self.glow, canvas.w, &wp, px + o.dx * s - wp.xoff, py + o.dy * s - wp.yoff, glows);
+                        mark(
+                            &mut self.glow,
+                            canvas.w,
+                            &wp,
+                            px + o.dx * s - wp.xoff,
+                            py + o.dy * s - wp.yoff,
+                            glows,
+                            false,
+                        );
                     }
                 }
             }
@@ -745,20 +754,25 @@ impl Painter {
 }
 
 /// Tag the pixels `sp` covers at (x, y) on a canvas `w` wide (the opaque ones, and those more
-/// than half covered: what shows).
-fn mark(tags: &mut [u8], w: u32, sp: &crate::Sprite, x: i32, y: i32, tag: u8) {
+/// than half covered: what shows); `hot`: only its lava pixels get `tag`, the rest 0.
+fn mark(tags: &mut [u8], w: u32, sp: &crate::Sprite, x: i32, y: i32, tag: u8, hot: bool) {
     let (w, h) = (w as i32, (tags.len() / w.max(1) as usize) as i32);
     let row = |r: u32| (0..h).contains(&(y + r as i32)).then(|| ((y + r as i32) * w) as usize);
+    let px = |r: u32, c: u32| sp.rgba[((r * sp.w + c) * 4) as usize..][..4].try_into().unwrap();
+    let tag_at = |r: u32, c: u32| if hot && !crate::light::hot(px(r, c)) { 0 } else { tag };
     for &(r, a, b) in &sp.runs {
-        let (a, b) = ((x + a as i32).max(0), (x + b as i32).min(w));
-        if let Some(d) = row(r).filter(|_| a < b) {
-            tags[d + a as usize..d + b as usize].fill(tag);
+        let (a0, b) = ((x + a as i32).max(0), (x + b as i32).min(w));
+        if let Some(d) = row(r).filter(|_| a0 < b) {
+            match hot && tag != 0 {
+                true => (a0..b).for_each(|c| tags[d + c as usize] = tag_at(r, (c - x) as u32)),
+                false => tags[d + a0 as usize..d + b as usize].fill(tag),
+            }
         }
     }
     for &(r, c) in &sp.blends {
         let dx = x + c as i32;
-        if let Some(d) = row(r).filter(|_| (0..w).contains(&dx) && sp.rgba[((r * sp.w + c) * 4 + 3) as usize] >= 128) {
-            tags[d + dx as usize] = tag;
+        if let Some(d) = row(r).filter(|_| (0..w).contains(&dx) && px(r, c)[3] >= 128) {
+            tags[d + dx as usize] = tag_at(r, c);
         }
     }
 }

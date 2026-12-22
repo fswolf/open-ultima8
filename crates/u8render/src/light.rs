@@ -61,7 +61,18 @@ pub fn of(shape: u32, frame: u32) -> Option<(f32, [f32; 3], bool, f32)> {
 /// Lava and flames glow by themselves: drawn as they are, however dark it is (lamps and the
 /// skull's stone light round them, but their posts and niches don't glow).
 pub fn glows(shape: u32, frame: u32) -> bool {
-    shape == 409 || of(shape, frame).is_some_and(|l| ![LAMP, RUBY].contains(&l.1))
+    lava(shape) || of(shape, frame).is_some_and(|l| ![LAMP, RUBY].contains(&l.1))
+}
+
+/// Lava (the pools, their edges, bubbles, the sinking rock): only its hot pixels glow (the
+/// edges' and the rock's stone doesn't).
+pub fn lava(shape: u32) -> bool {
+    matches!(shape, 111 | 409 | 479 | 603 | 755)
+}
+
+/// A lava pixel: red, orange or yellow (not stone grey, nor the near-black cracks).
+pub fn hot([r, g, b, _]: [u8; 4]) -> bool {
+    r >= g && r as i32 >= b as i32 + 60
 }
 
 #[cfg(test)]
@@ -88,5 +99,20 @@ mod tests {
     fn what_glows() {
         assert!(super::glows(409, 3) && super::glows(267, 0) && super::glows(454, 1));
         assert!(!super::glows(67, 0) && !super::glows(145, 0) && !super::glows(454, 8));
+        assert!(
+            super::glows(479, 4) && super::glows(603, 0) && super::glows(755, 8),
+            "lava's edges, bubbles, the rock"
+        );
+    }
+
+    /// Of lava, the hot pixels glow (orange, yellow, red), not stone or the near-black cracks.
+    #[test]
+    fn lava_pixels() {
+        for c in [[255, 158, 0], [255, 243, 166], [121, 24, 0], [227, 121, 0]] {
+            assert!(super::hot([c[0], c[1], c[2], 255]), "{c:?}");
+        }
+        for c in [[60, 60, 81], [77, 77, 56], [130, 130, 130], [40, 0, 0], [16, 16, 16]] {
+            assert!(!super::hot([c[0], c[1], c[2], 255]), "{c:?}");
+        }
     }
 }
